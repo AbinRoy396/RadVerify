@@ -1,0 +1,147 @@
+# RadVerify Configuration File
+
+# Image Processing Settings
+image_processing:
+  target_size: [512, 512]
+  normalize: true
+  grayscale: false  # Keep color for ultrasound
+  enhancement:
+    enabled: true
+    method: "realesrgan"  # Options: opencv, realesrgan, edsr
+    scale_factor: 2  # 2x or 4x upscaling
+    model_name: "RealESRGAN_x2plus"
+    model_path: "models/realesrgan/RealESRGAN_x2plus.pth"
+    tile: 0
+    tile_pad: 10
+    pre_pad: 0
+    use_half: null
+
+# AI Model Settings
+ai_model:
+  framework: "tensorflow"
+  model_name: "efficientnet-b0"
+  confidence_threshold: 0.8
+  batch_size: 1
+  weights: "imagenet"  # Use ImageNet pre-trained weights
+  model_path: "models/best_model.keras"
+  input_size: [224, 224]  # EfficientNet-B0 input size
+  
+  # Structure detection settings
+  structure_detection:
+    enabled: true
+    min_confidence: 0.5
+    segmentation_enabled: true
+    gemini_api_key: "YOUR_API_KEY_HERE"
+    
+  # Biometry measurement settings (OpenCV-based)
+  biometry:
+    enabled: true
+    edge_detection:
+      method: "canny"
+      threshold1: 50
+      threshold2: 150
+      aperture_size: 3
+    contour_detection:
+      min_area: 100  # Minimum contour area in pixels
+      max_area: 50000  # Maximum contour area in pixels
+      approximation_epsilon: 0.02
+    measurement_confidence:
+      high_threshold: 0.8
+      medium_threshold: 0.6
+      low_threshold: 0.4
+  
+# Fetal Structure Detection
+fetal_structures:
+  biometry:
+    - head
+    - abdomen
+    - femur
+  brain:
+    - skull
+    - ventricles
+    - cerebellum
+  face:
+    - profile
+    - nasal_bone
+    - lips
+  spine:
+    - vertebrae
+    - skin_coverage
+  heart:
+    - four_chamber_view
+  organs:
+    - stomach
+    - kidneys
+    - bladder
+  limbs:
+    - arms
+    - legs
+    - hands
+    - feet
+  maternal:
+    - placenta
+    - amniotic_fluid
+    - umbilical_cord
+
+# NLP Settings
+nlp:
+  language: "en"
+  model: "en_core_web_sm"
+  negation_keywords:
+    - "no"
+    - "absent"
+    - "negative"
+    - "not"
+    - "without"
+    - "unremarkable"
+  uncertainty_keywords:
+    - "possible"
+    - "probable"
+    - "likely"
+    - "suggests"
+    - "may indicate"
+
+# Verification Settings
+verification:
+  confidence_thresholds:
+    high: 0.8
+    medium: 0.5
+    low: 0.3
+  severity_levels:
+    high:
+      - mismatch
+    medium:
+      - omission
+      - overstatement
+    low:
+      - match
+  measurement_tolerance:
+    BPD: 2.0  # mm
+    HC: 5.0   # mm
+    AC: 5.0   # mm
+    FL: 2.0   # mm
+
+# Report Generation
+report:
+  template_engine: "jinja2"
+  output_formats:
+    - markdown
+    - json
+    - text
+  include_confidence_scores: true
+  include_timestamps: true
+
+# Comparison Settings
+comparison:
+  agreement_threshold: 0.85  # 85% agreement rate
+  risk_levels:
+    low: 0.85
+    medium: 0.70
+    high: 0.50
+
+# API runtime settings
+api:
+  request_timeout_seconds: 300
+  max_upload_bytes: 20971520
+  rate_limit_requests: 30
+  rate_limit_window_seconds: 60

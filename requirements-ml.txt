@@ -1,0 +1,15 @@
+# AI/ML Dependencies (optional but required for full capability)
+--extra-index-url https://download.pytorch.org/whl/cpu
+tensorflow>=2.14.0
+efficientnet>=1.1.1
+scikit-learn>=1.3.0
+scipy>=1.11.0
+realesrgan>=0.3.0
+basicsr>=1.4.2
+scikit-image>=0.21.0
+# torch/torchvision are installed separately for CPU or GPU builds
+
+# Optional Enhancement / Visualization
+matplotlib>=3.8.0
+pandas>=2.1.0
+plotly>=5.18.0
