@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import requests
+import base64
+import os
 import streamlit as st
 
 API_BASE = "http://localhost:8000"
-API_KEY = "radverify_secret_key"
+API_KEY = os.getenv("RADVERIFY_API_KEY", "")
 
 
 def init_state() -> None:
@@ -1120,6 +1122,8 @@ def render_analysis() -> None:
     with col1:
         st.markdown("<div class='dark-panel dark-viewer'>", unsafe_allow_html=True)
         enhanced_bytes = _resolve_image_bytes(result.get("enhanced_image_path"))
+        if result.get("enhanced_png_base64"):
+            enhanced_bytes = base64.b64decode(result["enhanced_png_base64"])
         original_bytes = st.session_state.image_bytes
         if enhanced_bytes or original_bytes:
             tabs = st.tabs(["Enhanced", "Original"])

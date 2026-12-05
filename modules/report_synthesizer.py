@@ -23,7 +23,7 @@ class ReportSynthesizer:
         except Exception:
             return {}
 
-    def synthesize(self, ai_findings: Dict[str, Any]) -> str:
+    def synthesize(self, ai_findings: Dict[str, Any], *, consent=False) -> str:
         """
         Generate a textual narrative report.
         
@@ -33,8 +33,10 @@ class ReportSynthesizer:
         Returns:
             String containing the medical narrative
         """
-        if self.api_key:
-            return self._synthesize_llm(ai_findings)
+        if self.api_key and consent:
+            summary = {"biometry": {key: {"value": value.get("value"), "unit": value.get("unit")}
+                                      for key,value in ai_findings.get("biometry",{}).items()}}
+            return self._synthesize_llm(summary)
         else:
             return self._synthesize_template(ai_findings)
 

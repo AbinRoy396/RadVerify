@@ -116,13 +116,19 @@ class AIAnalyzer:
                         self.model = "rule_based"
                         self.model_type = "rule_based"
                         return
-                print(f"Loading custom trained model from {model_path}...")
-                # Use compile=False to avoid requiring training-only custom loss/metric functions at inference time.
-                self.model = tf.keras.models.load_model(model_path, compile=False)
                 digest = hashlib.sha256()
                 with open(model_path, "rb") as checkpoint:
                     for chunk in iter(lambda: checkpoint.read(1024 * 1024), b""):
                         digest.update(chunk)
+                from modules.model_registry import records
+
+                legacy = records()["legacy"]
+                expected = os.getenv("RADVERIFY_MODEL_SHA256") or (
+                    legacy["sha256"] if os.path.abspath(model_path) == os.path.abspath(legacy["checkpoint"]) else ""
+                )
+                if not expected or digest.hexdigest() != expected.lower():
+                    raise ValueError("Ultrasound checkpoint checksum is untrusted")
+                self.model = tf.keras.models.load_model(model_path, compile=False, safe_mode=True)
                 self.model_version = digest.hexdigest()
                 print("OK: Custom model loaded successfully")
                 self.model_type = "custom_trained"
