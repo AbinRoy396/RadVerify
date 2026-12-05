@@ -1,0 +1,12 @@
+flowchart TD
+    node0["Local browser"]
+    node1["Streamlit port 8501"]
+    node2["FastAPI port 8000"]
+    node3["CPU runtime"]
+    node4["Optional CUDA classifier"]
+    node5["Local artifact storage"]
+    node0 --> node1
+    node1 --> node2
+    node2 --> node3
+    node2 --> node4
+    node2 --> node5
