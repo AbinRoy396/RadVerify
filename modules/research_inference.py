@@ -37,41 +37,50 @@ def classify(image, device="auto", heatmap=False):
     with MODELS.lock:
         start = perf_counter()
         model = MODELS.get("phase3", _torch_model)
+        checkpoint_ms = (perf_counter()-start)*1000
         size = spec["input_resolution"]
         frame = Image.fromarray(image).convert("L").resize((size,size),Image.Resampling.BILINEAR)
         pixels = torch.from_numpy(np.array(frame)).float()[None,None].expand(1,3,-1,-1)/255
-        views = torch.cat([pixels, affine(pixels,0,[-3,0],1,[0,0]), affine(pixels,0,[3,0],1,[0,0])])
         mean = torch.tensor([.485,.456,.406])[None,:,None,None]
         sd = torch.tensor([.229,.224,.225])[None,:,None,None]
-        batch = (views-mean)/sd
+        pixels = (pixels-mean)/sd
+        batch = torch.cat([pixels, affine(pixels,0,[-3,0],1,[0,0]), affine(pixels,0,[3,0],1,[0,0])])
         def infer(target):
             model.to(target)
             if target=="cuda":
                 torch.cuda.reset_peak_memory_stats()
             with torch.inference_mode(), torch.autocast(target,enabled=target=="cuda",dtype=torch.float16):
-                return model(batch.to(target)).float().cpu()
+                logits = model(batch.to(target)).float().cpu()
+            probability = (logits.softmax(1).mean(0).clamp_min(1e-10).log()/spec["temperature"]).softmax(0)
+            index = int(probability.argmax())
+            attention = None
+            if heatmap:
+                activation = model.features(batch[:1].to(target))
+                scores = model.classifier(model.avgpool(activation).flatten(1))
+                derivative, = torch.autograd.grad(scores[0,index], activation)
+                attention = (activation * derivative.mean((2,3),keepdim=True)).sum(1).relu()[0].detach().cpu().numpy()
+            return probability, index, attention
+        retry_cpu = False
         try:
-            logits = infer(wanted)
+            prob, index, attention = infer(wanted)
         except torch.cuda.OutOfMemoryError:
+            if wanted != "cuda":
+                raise
             wanted = "cpu"
+            retry_cpu = True
+        if retry_cpu:
             model.to("cpu")
             torch.cuda.empty_cache()
-            logits = infer(wanted)
-        prob=(logits.softmax(1).mean(0).log()/spec["temperature"]).softmax(0)
-        index=int(prob.argmax())
+            prob, index, attention = infer(wanted)
         result={"status":"research_only","label":spec["classes"][index],"confidence":float(prob[index]),
                 "probabilities":dict(zip(spec["classes"],prob.tolist())),
                 "model_sha256":spec["sha256"],"device":wanted,
+                "checkpoint_access_ms":round(checkpoint_ms,2),
                 "latency_ms":round((perf_counter()-start)*1000,2),
                 "peak_cuda_allocated_mib":torch.cuda.max_memory_allocated()/2**20 if wanted=="cuda" else None}
-        if heatmap:
-            activation=model.features(batch[:1].to(wanted))
-            scores=model.classifier(model.avgpool(activation).flatten(1))
-            derivative,=torch.autograd.grad(scores[0,index],activation)
-            attention=(activation*derivative.mean((2,3),keepdim=True)).sum(1).relu()[0].detach().cpu().numpy()
-            if attention.max()>0:
-                attention=cv2.resize(attention/attention.max(),(image.shape[1],image.shape[0]))
-                result["grad_cam"]=cv2.applyColorMap(np.uint8(attention*255),cv2.COLORMAP_VIRIDIS)[:,:,::-1]
+        if attention is not None and attention.max()>0:
+            attention=cv2.resize(attention/attention.max(),(image.shape[1],image.shape[0]))
+            result["grad_cam"]=cv2.applyColorMap(np.uint8(attention*255),cv2.COLORMAP_VIRIDIS)[:,:,::-1]
         return result
 
 
@@ -84,10 +93,13 @@ def head_circumference(image, spacing, *, plane_reviewed=False):
     spec=records()
     estimates=[]
     geometry=[]
+    checkpoint_ms = 0.0
     with MODELS.lock:
         start=perf_counter()
         for key in ("hc-primary","hc-secondary"):
+            access_started = perf_counter()
             model=MODELS.get(key,_keras_model)
+            checkpoint_ms += (perf_counter()-access_started)*1000
             size=spec[key]["input_resolution"]
             frame=np.asarray(gray.resize((size,size),Image.Resampling.BILINEAR),dtype=np.float32)/255
             score=model(frame[None,...,None],training=False).numpy()[0,...,0]
@@ -128,4 +140,5 @@ def head_circumference(image, spacing, *, plane_reviewed=False):
             "contour_xy":contour_points.tolist(),"ellipse_xy":ellipse_points.round(3).tolist(),
             "mask":mask.astype(np.uint8)*255,"overlay":overlay,
             "latency_ms":round((perf_counter()-start)*1000,2),
+            "checkpoint_access_ms":round(checkpoint_ms,2),
             "model_sha256":[spec[key]["sha256"] for key in ("hc-primary","hc-secondary")]}

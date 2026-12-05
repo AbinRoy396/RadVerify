@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from collections import defaultdict, deque
 from importlib import metadata
 from pathlib import Path
+import re
 from typing import Any, Deque, Dict, List
 
 import numpy as np
@@ -679,10 +680,10 @@ async def verify_report(
     if not RATE_LIMITER.allow(client_ip):
         _error(429, "rate_limited", "Too many requests. Please retry later.", request_id=request_id)
 
+    if len(report) > 50_000:
+        _error(413, "report_too_long", "Report exceeds 50,000 characters", request_id=request_id)
     data = await scan.read(MAX_UPLOAD_BYTES + 1)
     _check_upload(scan, data, request_id)
-    img_io = io.BytesIO(data)
-    img_io.name = scan.filename or "uploaded_scan.png"
 
     start = time.perf_counter()
     try:
@@ -730,8 +731,6 @@ async def _run_verify_job(job_id, data, filename, report, enhance, research_mode
     await JOBS.set_running(job_id)
     try:
         start = time.perf_counter()
-        img_io = io.BytesIO(data)
-        img_io.name = filename
         results = await asyncio.wait_for(
             asyncio.to_thread(
                 _run_pipeline, data, filename, report, enhance,
@@ -768,6 +767,8 @@ async def verify_report_async(
     client_ip = request.client.host if request.client else "unknown"
     if not RATE_LIMITER.allow(client_ip):
         _error(429, "rate_limited", "Too many requests. Please retry later.", request_id=request_id)
+    if len(report) > 50_000:
+        _error(413, "report_too_long", "Report exceeds 50,000 characters", request_id=request_id)
     data = await scan.read(MAX_UPLOAD_BYTES + 1)
     _check_upload(scan, data, request_id)
     job_id = await JOBS.create(request_id=request_id)
@@ -812,7 +813,7 @@ async def export_job(job_id: str, kind: str, include_visuals: bool = False, api_
 
 @app.get("/history", response_model=List[Dict[str, Any]])
 async def get_history(limit: int = 10, api_key: APIKey = Depends(get_api_key)):
-    return db.get_recent_cases(limit=limit)
+    return db.get_recent_cases(limit=min(100, max(1, limit)))
 
 
 @app.get("/case/{case_id}", response_model=Dict[str, Any])
@@ -821,6 +822,21 @@ async def get_case_details(case_id: int, api_key: APIKey = Depends(get_api_key))
     if not case:
         _error(404, "case_not_found", "Case not found")
     return case
+
+
+@app.delete("/case/{case_id}")
+def delete_case(case_id: int, api_key: APIKey = Depends(get_api_key)):
+    case = db.get_case(case_id)
+    if not case:
+        _error(404, "case_not_found", "Case not found")
+    if case["image_path"]:
+        image = Path(case["image_path"]).resolve()
+        managed = Path("logs").resolve()
+        if image.parent != managed or not re.fullmatch(r"enhanced_[a-f0-9]{32}\.png", image.name):
+            _error(409, "unmanaged_case_image", "The retained image requires a local storage review")
+        image.unlink(missing_ok=True)
+    db.delete_case(case_id)
+    return {"status": "deleted"}
 
 
 if __name__ == "__main__":  # pragma: no cover

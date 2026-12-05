@@ -1,6 +1,6 @@
 param(
-    [string]$ApiKey = "radverify_secret_key",
-    [string]$ListenHost = "0.0.0.0",
+    [string]$ApiKey = $env:RADVERIFY_API_KEY,
+    [string]$ListenHost = "127.0.0.1",
     [int]$Port = 8000
 )
 

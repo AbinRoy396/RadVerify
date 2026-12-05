@@ -64,3 +64,79 @@ def test_async_export_and_delete(monkeypatch):
         assert client.get(path+"/export/json",headers=headers).json()["findings"]
         assert client.delete(path,headers=headers).status_code==200
         assert client.get(path,headers=headers).status_code==404
+
+
+def test_retained_case_delete_limits_files(monkeypatch, tmp_path):
+    from modules.database import CaseDatabase
+    import api_server
+
+    monkeypatch.chdir(tmp_path)
+    database = CaseDatabase(str(tmp_path / "db" / "test.db"))
+    monkeypatch.setattr(api_server, "db", database)
+    monkeypatch.setattr(api_server, "API_KEY", "delete-test")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    stored = logs / ("enhanced_" + "a"*32 + ".png")
+    stored.write_bytes(b"managed fixture")
+    protected = tmp_path / "private.png"
+    protected.write_bytes(b"unmanaged fixture")
+    managed_id = database.save_case({"image_path": str(stored)})
+    protected_id = database.save_case({"image_path": str(protected)})
+    client = TestClient(api_server.app)
+    headers = {"X-API-Key": "delete-test"}
+    assert client.delete(f"/case/{managed_id}").status_code == 403
+    assert client.delete(f"/case/{protected_id}", headers=headers).status_code == 409
+    assert protected.exists() and database.get_case(protected_id)
+    assert client.delete(f"/case/{managed_id}", headers=headers).status_code == 200
+    assert not stored.exists() and database.get_case(managed_id) is None
+
+
+def test_explanation_requires_both_controls_and_whitelists_payload(monkeypatch):
+    from modules.report_synthesizer import ReportSynthesizer
+
+    calls = []
+    monkeypatch.setenv("GEMINI_API_KEY", "local-test-key")
+    monkeypatch.delenv("RADVERIFY_ENABLE_GEMINI", raising=False)
+    monkeypatch.setattr(ReportSynthesizer, "_synthesize_llm", lambda _, summary: calls.append(summary))
+    findings = {"raw_text": "private text", "biometry": {"HC": {"value": 175, "unit": "mm", "extra": "private"}}}
+    ReportSynthesizer().synthesize(findings, consent=True)
+    monkeypatch.setenv("RADVERIFY_ENABLE_GEMINI", "1")
+    service = ReportSynthesizer()
+    service.synthesize(findings)
+    assert not calls
+    service.synthesize(findings, consent=True)
+    assert calls == [{"biometry": {"HC": {"value": 175, "unit": "mm"}}}]
+
+
+def test_concurrent_non_ultrasound_report_perturbation(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import api_server
+
+    monkeypatch.setattr(api_server, "API_KEY", "concurrency-test")
+    monkeypatch.setattr(api_server, "RETAIN_CASES", False)
+    image = io.BytesIO()
+    Image.new("L", (128, 128), 127).save(image, format="PNG")
+    headers = {"X-API-Key": "concurrency-test"}
+    with TestClient(api_server.app) as client:
+        def submit(value):
+            response = client.post("/verify-async", headers=headers,
+                                   files={"scan": ("non-ultrasound.png", image.getvalue(), "image/png")},
+                                   data={"report": f"Synthetic software fixture. The recorded head circumference is {value} mm.",
+                                         "research_mode": "true", "enhance": "false"})
+            assert response.status_code == 200, response.text
+            return "/verify-async/" + response.json()["job_id"]
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            paths = list(executor.map(submit, [175, 210]))
+        assert len(set(paths)) == 2
+        for path in paths:
+            deadline = time.monotonic() + 35
+            while time.monotonic() < deadline:
+                job = client.get(path, headers=headers).json()
+                if job["status"] in {"completed", "failed"}:
+                    break
+                time.sleep(.05)
+            assert job["status"] == "completed", job.get("error")
+            assert job["result"]["research"]["classification"]["reason"] == "uniform_or_invalid_image"
+            assert job["result"]["verification_results"]["measurement_comparisons"]["HC"]["finding_status"] == "unverifiable"
+            assert client.delete(path, headers=headers).status_code == 200

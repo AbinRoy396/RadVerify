@@ -71,3 +71,5 @@ models/**/*.h5
 models/**/*.pt
 models/**/*.pth
 models/**/*.onnx
+.venv_release/
+output/radverify-release/

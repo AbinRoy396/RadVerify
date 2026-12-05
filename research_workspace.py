@@ -11,7 +11,7 @@ import streamlit as st
 from research_dashboard import main as analytics
 
 
-API = "http://127.0.0.1:8000"
+API = f"http://127.0.0.1:{int(os.getenv("RADVERIFY_API_PORT", "8000"))}"
 
 
 def request(method, path, **options):
@@ -22,15 +22,33 @@ def request(method, path, **options):
 
 
 def workspace():
-    section=st.sidebar.radio("Workspace",["New analysis","Research analytics","Model registry","About"])
+    st.set_page_config(page_title="RadVerify research workspace", layout="wide")
+    section=st.sidebar.radio("Workspace", ["New analysis", "History", "Research analytics", "Model registry", "Settings", "About"])
     if section=="Research analytics":
-        analytics()
+        analytics(configure_page=False)
         return
-    st.set_page_config(page_title="RadVerify research workspace",layout="wide")
     st.title("RadVerify")
     st.caption("Research use only. Clinical verification performance has not been established.")
     if section=="About":
         st.write("Experimental models show candidate image evidence. Verification decisions require independently supported measurements and uncertainty.")
+        return
+    if section == "History":
+        try:
+            cases = request("GET", "/history").json()
+            if cases:
+                st.dataframe([{"Case": row["id"], "Created": row["created_at"]} for row in cases])
+                case_id = st.selectbox("Retained case", [row["id"] for row in cases])
+                if st.checkbox("Confirm permanent removal of this retained case") and st.button("Delete retained case"):
+                    request("DELETE", f"/case/{case_id}")
+                    st.rerun()
+            else:
+                st.info("No retained cases. Persistent case storage is disabled by default.")
+        except requests.RequestException:
+            st.error("History is unavailable from the local API.")
+        return
+    if section == "Settings":
+        st.write("The workspace connects to a loopback API using the local environment key.")
+        st.caption("Configure persistence and external explanations on the API process before starting it.")
         return
     if section=="Model registry":
         try:
@@ -85,8 +103,14 @@ def workspace():
     if original:
         st.image(original, caption="Original upload")
         opacity = st.slider("Visualization opacity", 0.0, 1.0, 1.0, 0.05)
+    if result.get("enhanced_png_base64"):
+        st.image(base64.b64decode(result["enhanced_png_base64"]), caption="Processed image")
+    st.subheader("Image and processing evidence")
+    st.json(result.get("stage_evidence", {}), expanded=False)
     verification=result.get("verification_results",{})
     st.subheader("Verification evidence")
+    with st.expander("Original report statement"):
+        st.text((result.get("doctor_findings") or {}).get("raw_text", ""))
     st.table([{"Finding":key,"Status":row.get("finding_status"),"Report (mm)":row.get("doctor_value"),
                "Image (mm)":row.get("ai_value"),"Interval (mm)":row.get("measurement_interval_mm"),
                "Reason":str(row.get("reason") or "").replace("_"," ")}

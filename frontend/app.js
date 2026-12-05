@@ -1,6 +1,10 @@
 ﻿(() => {
-  const API_BASE = "http://localhost:8000";
-  const API_KEY = "radverify_secret_key";
+  const API_BASE = "http://127.0.0.1:8000";
+  let apiKey;
+  function apiHeaders() {
+    apiKey ??= window.prompt("Enter your local RadVerify API key") || "";
+    return { "X-API-Key": apiKey };
+  }
 
   const state = {
     authenticated: false,
@@ -68,7 +72,7 @@
   }
 
   async function apiGet(path) {
-    const r = await fetch(API_BASE + path, { headers: { "X-API-Key": API_KEY } });
+    const r = await fetch(API_BASE + path, { headers: apiHeaders() });
     if (!r.ok) {
       let msg = "Request failed";
       try { msg = (await r.json()).detail || msg; } catch {}
@@ -82,7 +86,7 @@
     fd.append("scan", state.file);
     fd.append("report", state.reportText);
     fd.append("enhance", "true");
-    const r = await fetch(API_BASE + "/verify", { method: "POST", headers: { "X-API-Key": API_KEY }, body: fd });
+    const r = await fetch(API_BASE + "/verify", { method: "POST", headers: apiHeaders(), body: fd });
     if (!r.ok) {
       let msg = "Verification failed";
       try { msg = (await r.json()).detail || msg; } catch {}

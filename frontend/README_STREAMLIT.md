@@ -17,7 +17,7 @@ This Streamlit frontend now provides a full stitch-style app experience with mul
 - `POST /verify` for running AI verification
 - `GET /history` for recent cases
 - `GET /case/{case_id}` for case details
-- Sends required header: `X-API-Key: radverify_secret_key`
+- Sends required header: `X-API-Key: <value of RADVERIFY_API_KEY>`
 
 ## Run
 
