@@ -130,6 +130,7 @@ def test_runtime_reports_verified_classifier_and_unavailable_ood(monkeypatch):
 
     monkeypatch.setattr(api_server, "API_KEY", "runtime-test")
     monkeypatch.setattr(api_server, "INFERENCE_DEVICE", "cpu")
+    monkeypatch.setattr(api_server, "verified_path", lambda spec, root: root / spec["checkpoint"])
     with TestClient(api_server.app) as client:
         assert client.get("/runtime").status_code == 403
         response = client.get("/runtime", headers={"X-API-Key": "runtime-test"})
