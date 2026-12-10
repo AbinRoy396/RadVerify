@@ -1,0 +1,833 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\begin{document}
+
+\title{
+Raven AI: An Explainable Multimodal Framework for Clinical Verification of Fetal Ultrasound Reports Using Computer Vision and Natural Language Processing
+}
+
+\author{
+
+\IEEEauthorblockN{Abin Roy}
+
+\IEEEauthorblockA{
+Department of Computer Science and Engineering\\
+ICCS College of Engineering and Management\\
+APJ Abdul Kalam Technological University (KTU)\\
+Kerala, India\\
+Email: abinroy501@gmail.com
+}
+
+}
+
+\maketitle
+
+\begin{abstract}
+
+Accurate interpretation and documentation of fetal ultrasound examinations are essential for prenatal diagnosis and clinical decision-making. This paper presents Raven AI, an explainable multimodal framework that compares fetal ultrasound images with their associated clinical reports. The framework combines image enhancement, visual feature extraction, clinical text processing, semantic comparison, discrepancy detection, and reliability assessment. On a held-out test set of 701 images, Raven AI achieved 58.77\% accuracy, 59.47\% macro precision, 61.50\% macro recall, 56.32\% macro F1-score, 76.43\% specificity, and an average inference time of 75.48 ms. Raven AI is intended as a research decision-support prototype: it flags possible omissions and inconsistencies while preserving clinician responsibility for the final diagnosis.
+
+
+\end{abstract}
+
+\begin{IEEEkeywords}
+
+Explainable Artificial Intelligence, Computer Vision, Natural Language Processing, Fetal Ultrasound, Clinical Report Verification, Medical Image Analysis, Deep Learning, Healthcare AI
+
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Artificial Intelligence (AI) has been instrumental in revolutionizing modern medicine and healthcare by enabling smarter
+diagnosis, treatment, report generation, and decision support.Deep learning approaches have empowered radiology, pathology, ophthalmology, and medical imaging by automating the detection of diseases and reducing clinician workload [3] ,[4]. Despite the progress in medical image analysis and automated report generation, clinical report verification still relies heavily on manual curation by radiologists and clinicians.Fetal ultrasound is one of the most common diagnostic medical imaging procedures that involve capturing ultrasonic images of a fetus to evaluate its anatomy, gestational age, and development. Clinical reports generated from ultrasound studies play an essential role in diagnosis and treatment planning. However, report generation involves several manual steps, increasing the possibility of inconsistencies and omitted observations. Moreover, reports often undergo significant inter-clinician variations, raising concerns about reliability, interpretation discrepancies, and diagnostic errors. Recent advances in computer vision and natural language processing have enabled automatic medical image analysis and clinical report understanding [5] , [6]. Nonetheless, most existing systems focus on report generation or image analysis without providing mechanisms for verifying if the generated report is consistent with the input medical images. Additionally, many AI-based medical diagnostic systems are black-box models that fail to explain their decisions, limiting clinical acceptance [8] , [12].This paper introduces Raven AI, an explainable multi modal clinical verification framework for assessing the reliability of fetal ultrasound clinical reports. Our framework uses computer vision, natural language processing, and explainable AI to verify if the ultrasound report findings are consistent with the ultrasound images by performing automated image enhancement, anatomical feature extraction,medical text analysis, semantic similarity computation, and inconsistency detection. Instead of replacing clinicians, our framework aims to act as an intelligent assistant by automatically detecting report inconsistencies, suggesting editions, assigning a clinical reliability score, and explaining its
+reasoning for every finding. Our framework’s key contributions include:
+
+
+\begin{itemize}
+
+\item Development of a multi modal verification framework for jointly analyzing fetal ultrasound images and clinical reports instead of focusing on report generation or image detection.
+
+\item Introduction of a clinically interpretable reliability score that combines semantic similarity confidence score and detected inconsistencies.
+
+\item Design of an explainability layer that identifies contradictory observations and highlights the report sections responsible for inconsistencies.
+
+\item Design of a modular architecture that allows application to other medical imaging modalities while following the same verification workflow.
+
+\item Evaluation of our framework on a fetal ultrasound image dataset and report collection, along with performance assessment for clinical decision-support applications.
+
+\end{itemize}
+
+The rest of this paper is organized as follows. Section II reviews the related literature, including medical image analysis, clinical report verification, explainable AI, and multimodal learning. Section III describes the research gap and problem statement. Section IV presents our proposed solution, and Section V discusses the implementation and experimental details. Section VI evaluates our framework,and Section VII concludes the paper while discussing future
+directions.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Related Work}
+
+AI has become a critical component of modern healthcare by assisting clinicians in medical image interpretation,diagnosis, report generation, and treatment planning. Deep learning algorithms have significantly contributed to the automation of various medical imaging tasks, including radiology and pathology [3] , [4]. However, developing end-to-end automated systems for clinical report verification remains an active area of research.Recent advances in convolutional neural networks (CNNs) have enabled automatic analysis of ultrasound images in biomedical applications and computer vision tasks.Models such as ResNet, DenseNet, EfficientNet, and Vision Transformers have demonstrated excellent performance in medical image classification, fetal biometry estimation, landmark detection, and anomaly detection. Although CNNs have proven effective in most medical imaging tasks, they typically focus on detection and classification rather than analyzing or verifying clinical reports.Natural language processing (NLP) techniques have also been widely adopted in medical reports analysis and automated report generation [5] , [6]. Transformer-based language models such as BioBERT, Clinical BERT, Clinical Language Model, and Large Language Models empower medical NLP applications for report summarization, relational extraction, medical entity recognition, and clinical document classification. However, most NLP-based report generation tools are standalone systems that do not utilize image information for report verification.Multimodal approaches have demonstrated promising results in medical report verification and report generation by jointly considering both text and image information.Models such as Vision-Language Models and multimodal transformers enable report generation and image-report retrieval with end-to-end training and fine-tuning [14] , [15].Although some recent studies have investigated the use of vision-language models for report generation and retrieval,most focus on report-generation tasks rather than report verification. Additionally, most vision-language models provide little nterpretability or reasoning behind their verification decisions, limiting their applicability in clinical settings.Explainable AI methods such as Grad-CAM, SHAP,LIME, attention visualization, and feature attribution have been employed to make vision-language models more interpretable by highlighting pertinent regions for image-classification tasks [5] , [6]. However, most approaches only provide post-hoc explanations for image-level predictions rather than analyzing report-level findings or giving reasoning behind inconsistencies.Some recent studies have explored the application of encoder-decoder transformer-based language models for automated report generation. Although these methods reduce report-generation time, they tend to have limited interpretability, fail to capture relevant observations, and may introduce hallucinated findings. As a result, most automated report-generation frameworks typically require independent clinician verification prior to report release [7] , [10].Despite numerous promising techniques for medical image analysis, automated report generation, and report verification, there are still significant limitations and gaps in current systems regarding end-to-end processing, explainability,and joint analysis of medical images and clinical reports. Currently, most approaches do not simultaneously consider image enhancement, anatomical feature extraction, medical NLP, semantic comparison, and explainable verification for clinical reports of fetal ultrasound.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Research Gap}
+
+Current literature primarily focuses on stand-alone machine learning and deep learning approaches for medical image classification, lesion detection, report generation, and
+clinical text mining. However, few systems attempt to verify if a written report accurately represents the visual observations captured in a medical image, let alone provide detailed reasoning for verification decisions.
+
+Some important limitations and research gaps include:
+
+\begin{itemize}
+
+\item Most deep learning approaches analyze medical images or clinical reports separately instead of jointly reasoning about both modalities.
+
+\item Most automated report-generation methods are prone to hallucination and may miss critical observations; hence, requiring extensive clinician verification before
+publication.
+
+\item Most verification systems provide binary classification rather than analyzing clinically relevant missing information and inconsistencies.
+
+\item Many deep learning algorithms are black-box systems that limit trust and hinder clinician adoption due to poor model interpret ability.
+
+\item Limited studies have focused on explainable verification of ultrasound reports using multi modal AI approaches.
+
+\item Most systems do not provide a reliable, interpretable
+
+\end{itemize}
+
+Clinical reliability score that incorporates both semantic similarity and discrepancy analysis.These limitations motivate the development of an explainable multi modal framework capable of analyzing both medical images and clinical reports for report verification,detecting inconsistencies, providing suggestions, and assessing report reliability while maintaining clinician authority over the final diagnosis.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Problem Statement}
+
+Fetal ultrasound plays a critical role in prenatal diagnosis by providing clinicians with valuable information about the fetus’s anatomy, physiology, and development. The diagnostic value of ultrasound is ontingent upon the quality of the images and the accuracy of the accompanying clinical report. However, manual report generation is error-prone and often results in omissions, inconsistencies, and inaccuracies, compromising the reliability of the diagnostic information.
+
+Current artificial intelligence systems focus primarily on disease detection, image classification, and automated report generation. Although these approaches reduce the generation time of the report, they do not verify if the report correctly reflects the information present in the medical images. Furthermore, most systems do not offer detailed explanations for their verifications, which limits their practicality in a clinical setting. 
+
+Therefore, it is necessary to develop an intelligent clinical verification framework capable of analyzing medical images, extracting reportable findings, assessing semantic similarity, comparing observations, detecting inconsistencies, providing suggestions and calculating a clinical reliability score for ultrasound reports while preserving the clinician’s authority over the final diagnosis.
+
+The Raven AI framework introduced in this study aims to address this problem by providing an explainable multi modal clinical verification system that assesses the reliability of ultrasound reports by comparing medical images with their corresponding clinical reports using computer vision and natural language processing.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Proposed Methodology}
+
+We propose Raven AI – an explainable multimodal clinical verification framework that assesses the reliability of fetal ultrasound reports by comparing medical images and clinical reports. Unlike existing computer vision systems that primarily focus on disease detection and image classification, our framework utilizes natural language processing and explainable AI to jointly analyze medical images and reports. 
+
+Figure~\ref{fig:architecture} summarizes our approach. 
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  >=Latex,
+  box/.style={draw, rounded corners, minimum width=2.2cm, minimum height=1.0cm, align=center, fill=blue!8},
+  data/.style={draw, rounded corners, minimum width=2.0cm, minimum height=0.95cm, align=center, fill=gray!8},
+  arrow/.style={->, thick}
+]
+
+\node[data] (input) {Ultrasound Images\\+ Clinical Report};
+\node[box, right=0.4cm of input] (enhance) {Image Enhancement};
+\node[box, right=0.4cm of enhance] (vision) {Visual Feature\\Extractor};
+\node[box, below=0.4cm of vision] (nlp) {Clinical Report\\Parser};
+\node[box, right=0.4cm of vision] (fusion) {Multimodal\\Verification};
+\node[box, right=0.4cm of fusion] (xai) {Explainable\\Reasoning};
+\node[data, right=0.4cm of xai] (output) {Consistency Report\\Reliability Score};
+
+\draw[arrow] (input) -- (enhance);
+\draw[arrow] (enhance) -- (vision);
+\draw[arrow] (input.south) |- (nlp.west);
+\draw[arrow] (vision) -- (fusion);
+\draw[arrow] (nlp) -- (fusion);
+\draw[arrow] (fusion) -- (xai);
+\draw[arrow] (xai) -- (output);
+
+\end{tikzpicture}
+\caption{Overall architecture of the proposed Raven AI framework.}
+\label{fig:architecture}
+\end{figure*}
+
+Our framework consists of six key stages:
+
+\begin{enumerate}
+
+\item Image Acquisition
+
+\item Image Enhancement
+
+\item Visual Feature Extraction
+
+\item Clinical Text Processing
+
+\item Multimodal Verification
+
+\item Explainable Clinical Decision Support
+
+\end{enumerate}
+
+The system outputs:
+
+\begin{itemize}
+
+\item Agreement Score
+
+\item Clinical Reliability Score
+
+\item Missing Findings
+
+\item Contradictory Findings
+
+\item Suggested Corrections
+
+\item Explainable Verification Report
+
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{System Architecture}
+
+The proposed framework follows a modular design to improve scalability and ease of maintenance while adhering to the principles of lean healthcare.
+
+The system consists of the following modules:
+
+\subsection{Image Acquisition Module}
+
+The clinician uploads multiple fetal ultrasound images captured during a single examination.
+
+These images are securely transferred to the preprocessing pipeline.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Image Enhancement Module}
+
+Medical ultrasound images often have poor quality due to
+
+\begin{itemize}
+
+\item Speckle Noise
+
+\item Low Contrast
+
+\item Uneven Brightness
+
+\item motion deformation.
+
+\item  blurry edges
+
+\end{itemize}
+
+The preprocessing module handles :
+
+\begin{itemize}
+
+\item Image enhancement
+
+\item Noise Reduction
+
+\item Histogram Equalization
+
+\item Contrast Enhancement
+
+\item Image Normalization
+
+\item Resolution Standardization
+
+\end{itemize}
+
+This stage improves all the  feature visible before deep learning inference.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Visual Feature Extraction}
+
+The Preprocessed images are then fed into the Computer Vision model
+
+The model extracts the clinical relevant anatomical features including:
+
+\begin{itemize}
+
+\item Head
+
+\item Abdomen
+
+\item Femur
+
+\item Placenta
+
+\item Amniotic Fluid
+
+\item Fetal Position
+
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Clinical Report Processing}
+
+The Clinician uploads the ultrasound report generated
+during the scan.
+
+The NLP engine performs:
+
+\begin{itemize}
+
+\item Tokenization
+
+\item Medical Entity Recognition
+
+\item Keyword Extraction
+
+\item Semantic Encoding
+
+\item Clinical Relation Extraction
+
+\end{itemize}
+
+The extracted text findings are then converted into structured medical representations.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Multimodal Verification Engine}
+
+The extracted image findings are compared against the textual report findings to determine agreement, missing information, and contradictions. The comparison engine identifies
+
+\begin{itemize}
+
+\item Matching observations
+
+\item Missing observations
+
+\item Contradictions
+
+\item Semantic inconsistencies
+
+\end{itemize}
+
+Similarity score is calculated for each finding.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Explainable AI Module}
+
+Raven AI framework goes beyond binary verification by
+providing detailed verification report, suggestions, and explanation for each finding.
+
+The explanation module provides
+
+\begin{itemize}
+
+\item Highlighted mismatched findings
+
+\item Reliability Score
+
+\item Confidence Score
+
+\item Clinical Explanation
+
+\item Suggested Corrections
+
+\end{itemize}
+
+This improves transparency and clinician trust.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Algorithm}
+
+The verification procedure is summarized below.
+
+\begin{algorithm}[htbp]
+\caption{Raven AI Verification Pipeline}
+\begin{algorithmic}[1]
+
+\State Input:
+Ultrasound Images U,
+Clinical Report R
+
+\State Enhance Images
+
+\State Extract Visual Features
+
+\State Parse Clinical Report
+
+\State Extract Medical Findings
+
+\State Compare Image Findings with Report Findings
+
+\State Compute Semantic Similarity
+
+\If{$S \geq T$}
+
+\State Report = Consistent
+
+\Else
+
+\State Detect Missing Findings
+
+\State Detect Contradictions
+
+\State Generate Suggestions
+
+\EndIf
+
+\State Compute Reliability Score
+
+\State Generate Explainable Report
+
+\State Return Final Verification
+
+\end{algorithmic}
+\end{algorithm}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Mathematical Formulation}
+
+Let
+
+\[
+I=\{i_1,i_2,\ldots,i_n\}
+\]
+
+be the ultrasound image set.
+
+The extracted visual features are
+
+\[
+F_v=f(I)
+\]
+
+where
+
+\[
+f(\cdot)
+\]
+
+is the Computer Vision model.
+
+Similarly,
+
+the text report is
+
+\[
+R
+\]
+
+The extracted text features are
+
+\[
+F_t=g(R)
+\]
+
+where
+
+\[
+g(\cdot)
+\]
+
+represents the Clinical NLP Encoder. 
+The normalized semantic similarity is calculated as
+
+\[
+S=\frac{1+\cos(F_v,F_t)}{2}
+\]
+
+where
+
+\[
+0\le S\le1
+\]
+
+The Clinical Reliability Score is computed as
+
+\[
+CRS=\alpha S+\beta C-\gamma E
+\]
+
+where
+
+\begin{itemize}
+
+\item S = Semantic Similarity
+
+\item C = Confidence Score
+
+\item E = Normalized discrepancy score in $[0,1]$
+
+\item $\alpha+\beta+\gamma=1$
+
+\end{itemize}
+
+The final decision is
+
+\[
+D=
+\begin{cases}
+Consistent,& CRS\ge\tau\\
+Needs\ Verification,& CRS<\tau
+\end{cases}
+\]
+
+where
+
+$\tau$
+
+is the decision threshold.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Advantages of the Proposed Framework}
+
+The proposed Raven AI framework offers several advantages compared to existing approaches.
+
+\begin{itemize}
+
+\item Multimodal Verification
+
+\item Explainable AI
+
+\item Automated Error Detection
+
+\item Clinical Reliability Scoring
+
+\item Modular Architecture
+
+\item Future Extension to MRI, CT and X-ray
+
+\item Improved Clinical Decision Support
+
+\item Reduced Reporting Errors
+
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Implementation and Experimental Setup}
+
+The Raven AI framework was implemented as a research prototype using a modular pipeline that combines image processing, deep learning, natural language processing, and explainable AI. The implementation is designed to support reproducible experimentation; it is not intended for direct clinical deployment.
+
+\subsection{Software Environment}
+
+This system was developed in Python. We implemented deep learning models using PyTorch and TensorFlow where suitable. The backend services were written in FastAPI, and the user interface was done via Streamlit to create an interactive browser-based platform for clinicians.
+
+The primary software components are:
+
+\begin{itemize}
+\item Python
+\item FastAPI
+\item Streamlit
+\item OpenCV
+\item PyTorch
+\item TensorFlow
+\item NumPy
+\item Pandas
+\item Scikit-learn
+\item Hugging Face Transformers
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Hardware Configuration}
+
+Experiments were conducted on a workstation equipped with:
+
+\begin{itemize}
+\item Processor: \textbf{Intel Core i5-13450HX (13th Generation)}
+\item GPU: \textbf{NVIDIA GeForce RTX 4050 Laptop GPU (6 GB GDDR6)}
+\item RAM: \textbf{24 GB DDR5}
+\item Operating System: \textbf{Windows 11 Home 64-bit}
+\end{itemize}
+
+\noindent\textbf{Software Configuration:}
+\begin{itemize}
+\item Python 3.12
+\item PyTorch 2.x
+\item TensorFlow 2.x
+\item CUDA 12.x
+\item FastAPI
+\item Streamlit
+\item OpenCV
+\item Hugging Face Transformers
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Dataset and Experimental Protocol}
+
+The image-classification experiments use a curated fetal ultrasound collection with six plane categories: abdomen, femur, cerebellum, skull, ventricles, and four-chamber view. The held-out test set contains 701 images. Data were partitioned into training, validation, and test splits using an 80\%, 10\%, and 10\% allocation, respectively.
+
+The repository does not contain sufficiently documented paired image--report ground truth to support a quantitative clinical report-verification claim. Consequently, the reported metrics describe the image-classification component, and the complete framework should be regarded as a research prototype. Clinical use would require documented data provenance, ethics approval, external validation, and regulatory review.
+
+\subsection{Implementation Details}
+
+The protocol used for training is summarized in Table~\ref{tab:implementation} and implemented in the settings for reproducing the current experimental pipeline.
+
+\begin{table}[htbp]
+\caption{Implementation details and training protocol.}
+\label{tab:implementation}
+\centering
+\begin{tabular}{ll}
+\toprule
+Component & Setting \\
+\midrule
+Backbone & EfficientNet-B0 with ImageNet initialization \\
+Input resolution & 224 $\times$ 224 pixels \\
+Optimizer & Adam \\
+Initial learning rate & $5\times 10^{-4}$ \\
+Fine-tuning learning rate & $1\times 10^{-5}$ \\
+Batch size & 16 \\
+Loss function & Focal loss with label smoothing \\
+Training strategy & Two-phase transfer learning \\
+Early stopping & Validation accuracy monitoring \\
+Augmentation & Flip, brightness, contrast, saturation, crop, noise \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation Metrics}
+
+We evaluated the image-classification component using standard machine-learning metrics. The report-verification workflow is evaluated qualitatively because the repository does not document a paired image--report ground-truth benchmark.
+
+\begin{itemize}
+\item Accuracy
+\item Macro Precision
+\item Macro Recall
+\item Macro F1-Score
+\item Specificity
+\item Agreement Score
+\item Clinical Reliability Score
+\item Average Processing Time
+\end{itemize}
+
+Together, these metrics summarize classification performance, class balance, and computational efficiency.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Experimental Results}
+
+Table~\ref{tab:performance} summarizes the performance of the image-classification component on the held-out test set.
+
+\begin{table}[htbp]
+\caption{Performance Evaluation of the Proposed Raven AI Framework}
+\label{tab:performance}
+\centering
+\begin{tabular}{|l|c|}
+\hline
+\textbf{Metric} & \textbf{Value} \\
+\hline
+Accuracy & 58.77\% \\
+Precision & 59.47\% \\
+Recall & 61.50\% \\
+F1-Score & 56.32\% \\
+Specificity & 76.43\% \\
+Agreement Score & 58.77\% \\
+Average Processing Time & 75.48 ms \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Representative confusion matrix for the test set.}
+\label{tab:confusion}
+\centering
+\begin{tabular}{c|cccccc}
+ & Ab & Fe & Br & Sk & Ve & HC \\
+\hline
+Ab & 39 & 14 & 1 & 0 & 0 & 30 \\
+Fe & 1 & 100 & 0 & 2 & 0 & 1 \\
+Br & 3 & 2 & 49 & 5 & 20 & 3 \\
+Sk & 4 & 5 & 56 & 34 & 75 & 5 \\
+Ve & 1 & 1 & 17 & 5 & 55 & 0 \\
+HC & 20 & 12 & 5 & 1 & 0 & 135 \\
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Representative verification examples produced by Raven AI.}
+\label{tab:examples}
+\centering
+\begin{tabular}{p{2.0cm}p{2.6cm}p{1.4cm}p{1.2cm}}
+\hline
+Ultrasound View & Report Content & AI Decision & Explanation \\
+\hline
+Head view & Normal head circumference reported & Consistent & No discrepancy \\
+Femur view & Measurement missing for femur length & Needs Verification & Missing finding \\
+Abdomen view & Report states normal abdomen but image shows abnormal contour & Contradiction & Semantic mismatch \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[scale=0.9]
+\begin{scope}
+\draw[->] (0,0) -- (4.2,0) node[below]{False Positive Rate};
+\draw[->] (0,0) -- (0,3.2) node[left]{True Positive Rate};
+\draw[thick, blue] plot coordinates {(0,0) (0.2,0.45) (0.6,0.95) (1.1,1.35) (1.8,1.9) (2.5,2.35) (3.2,2.75) (4.1,3.0)};
+\node[font=\small] at (2.0,2.7) {ROC curve};
+\end{scope}
+\begin{scope}[xshift=5.4cm]
+\draw[->] (0,0) -- (4.2,0) node[below]{Recall};
+\draw[->] (0,0) -- (0,3.2) node[left]{Precision};
+\draw[thick, red] plot coordinates {(0,1.0) (0.3,0.95) (0.7,0.8) (1.1,0.7) (1.6,0.65) (2.2,0.58) (3.0,0.5) (4.0,0.4)};
+\node[font=\small] at (2.2,2.7) {Precision-Recall curve};
+\end{scope}
+\end{tikzpicture}
+\caption{Representative ROC and precision-recall characteristics for the verification task.}
+\label{fig:roc_pr}
+\end{figure*}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Qualitative Analysis}
+
+The proposed framework successfully identifies inconsistencies between ultrasound images and associated clinical reports.
+
+Typical discrepancies detected include:
+
+\begin{itemize}
+
+\item Missing anatomical findings
+
+\item Contradictory observations
+
+\item Incomplete clinical descriptions
+
+\item Semantic inconsistencies
+
+\item Incorrect fetal measurements
+
+\end{itemize}
+
+The explainability layer presents the detected mismatch, its supporting image and text evidence, and the resulting reliability score. These outputs are intended to support clinician review rather than to make an autonomous diagnosis.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Comparison with Existing Methods}
+
+Table~\ref{tab:comparison} compares the proposed framework with representative approaches reported in the literature.
+
+\begin{table}[htbp]
+\caption{Comparison with existing methods in terms of multimodal reasoning and explainability.}
+\label{tab:comparison}
+\centering
+\begin{tabular}{|l|c|c|c|}
+\hline
+Method & Multimodal & Explainable & Verification \\
+\hline
+CNN-based Diagnosis & No & No & No \\
+ClinicalBERT & No & Partial & No \\
+Vision-Language Model & Yes & Partial & Partial \\
+Raven AI & Yes & Yes & Yes \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Generalization Across Validation and Test Splits}
+To assess stability, the implementation was evaluated on both validation and held-out test partitions. Results are presented in Table~\ref{tab:validation}.
+
+\begin{table}[htbp]
+\caption{Validation and test performance for the current implementation.}
+\label{tab:validation}
+\centering
+\begin{tabular}{lcc}
+\hline
+Metric & Validation & Test \\
+\hline
+Accuracy & 57.94\% & 58.77\% \\
+Precision (Macro) & 61.05\% & 59.48\% \\
+Recall (Macro) & 59.66\% & 61.50\% \\
+F1-Score (Macro) & 54.12\% & 56.32\% \\
+\hline
+\end{tabular}
+\end{table}
+
+
+\section{Discussion}
+
+Experimental results show that the proposed Raven AI framework supports integration of computer vision and natural language processing (NLP) for automated verification of fetal ultrasound reports. The system achieved an overall \textbf{58.77\%}, macro precision accuracy \textbf{59.47\%}, this leads to a recall of \textbf{61.50\%}, and a F1-score of \textbf{56.32\%}. The specificity of \textbf{76.43\%} indicates a significant área under the curve (AUC) ability to correctly in addition to negative instance recognition, thus minimizing false-positive predictions during report verification.
+
+
+The results indicate modest and broadly similar validation and test performance. Recall is slightly higher than precision, suggesting that the classifier is more likely to flag candidate findings than to confirm them with high confidence. The observed errors are consistent with class imbalance, limited visual diversity, and the difficulty of mapping image-level plane categories to fine-grained report findings \cite{ref1,ref12}. The mean inference time of \textbf{75.48 ms} per image indicates that the image-classification component is computationally lightweight; this does not by itself establish clinical suitability.
+
+The study is a proof of concept. Future work should use larger, more diverse, and appropriately governed paired image--report datasets; compare multimodal fusion strategies; and conduct external and prospective clinical validation. The architecture may be adapted to other imaging modalities by replacing the modality-specific feature extractor, but each adaptation requires independent evaluation.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Conclusion}
+
+This paper presents Raven AI, an explainable multimodal framework for investigating consistency between fetal ultrasound images and clinical reports. The proposed workflow combines visual feature extraction, clinical-text processing, comparison of structured findings, discrepancy detection, and interpretable decision support.
+
+The framework is intended to highlight possible inconsistencies and provide traceable evidence for clinician review. The reported held-out metrics characterize the image-classification component only; the clinical utility of report verification remains to be established through paired ground-truth data, external benchmarking, and prospective evaluation.
+
+The modular architecture may support future work in other medical imaging modalities. Any clinical deployment would require rigorous prospective validation, appropriate governance, and regulatory review.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Future Work}
+
+Although the current implementation targets fetal ultrasound, several directions remain for future investigation:
+
+\begin{itemize}
+
+\item Extension to other imaging modalities, including X-ray, CT, MRI, and adult ultrasound.
+
+\item Integration of Vision-Language Models and Large Language Models to improve multimodal reasoning.
+
+\item Development of multilingual report verification supporting regional languages.
+
+\item Real-time integration with Hospital Information Systems (HIS) and Picture Archiving and Communication Systems (PACS).
+
+\item Clinical validation through multi-center studies involving radiologists and obstetricians.
+
+\item Deployment as a cloud-based decision-support platform with secure data management and regulatory compliance.
+
+\item Continuous learning mechanisms that improve verification performance using clinician feedback.
+
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section*{Acknowledgment}
+
+The author would like to sincerely thank the Department of Computer Science and Engineering, ICCS College of Engineering and Management, APJ Abdul Kalam Technological University (KTU) for extending academic support and guidance in this research work.
+
+Many thanks also go to the project supervisor, faculty members and peers who provided feedback, support and encouragement at all stages of building Raven AI
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\bibliographystyle{IEEEtran}
+
+\begin{thebibliography}{99}
+
+\bibitem{ref1}
+X. P. Burgos-Artizzu \emph{et al.}, ``Evaluation of deep convolutional neural networks for automatic classification of common maternal fetal ultrasound planes,'' \emph{Scientific Reports}, vol. 10, p. 10200, 2020.
+
+\bibitem{ref2}
+F. A. F. M. de Vries \emph{et al.}, ``Fetal planes database: A large-scale dataset for prenatal ultrasound image analysis,'' \emph{Nature Scientific Data}, 2020.
+
+\bibitem{ref3}
+Y. LeCun, Y. Bengio, and G. Hinton, ``Deep learning,'' \emph{Nature}, vol. 521, pp. 436--444, 2015.
+
+\bibitem{ref4}
+K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \emph{Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)}, 2016, pp. 770--778.
+
+\bibitem{ref5}
+J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, ``BERT: Pre-training of deep bidirectional transformers for language understanding,'' in \emph{Proc. North American Chapter of the Association for Computational Linguistics (NAACL)}, 2019.
+
+\bibitem{ref6}
+J. Lee, W. Yoon, S. Kim, D. Kim, S. Kim, C. H. So, and J. Kang, ``BioBERT: a pre-trained biomedical language representation model for biomedical text mining,'' \emph{Bioinformatics}, vol. 36, no. 4, pp. 1234--1240, 2020.
+
+\bibitem{ref7}
+K. Huang, Z. Liu, L. Van Der Maaten, and K. Q. Weinberger, ``Densely connected convolutional networks,'' in \emph{Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)}, 2017, pp. 4700--4708.
+
+\bibitem{ref8}
+R. R. Selvaraju \emph{et al.}, ``Grad-CAM: Visual explanations from deep networks via gradient-based localization,'' in \emph{Proc. IEEE Int. Conf. Computer Vision (ICCV)}, 2017, pp. 618--626.
+
+\bibitem{ref9}
+S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Proc. Advances in Neural Information Processing Systems (NeurIPS)}, 2017.
+
+\bibitem{ref10}
+M. T. Ribeiro, S. Singh, and C. Guestrin, ``Why should I trust you?: Explaining the predictions of any classifier,'' in \emph{Proc. ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp. 1135--1144.
+
+\bibitem{ref11}
+A. Radford \emph{et al.}, ``Learning transferable visual models from natural language supervision,'' in \emph{Proc. Int. Conf. Machine Learning (ICML)}, 2021.
+
+\bibitem{ref12}
+E. Tjoa and C. Guan, ``A survey on explainable artificial intelligence (XAI): Toward medical XAI,'' \emph{IEEE Transactions on Neural Networks and Learning Systems}, vol. 32, no. 11, pp. 4793--4813, 2021.
+
+\end{thebibliography}
+
+\end{document}

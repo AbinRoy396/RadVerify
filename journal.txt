@@ -1,0 +1,647 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage{multirow}
+\usepackage{balance}
+
+\begin{document}
+
+\title{Raven AI: An Explainable Multimodal Framework for Clinical Verification of Fetal Ultrasound Reports Using Computer Vision and Natural Language Processing}
+
+\author{Abin Roy\\
+Department of Computer Science and Engineering\\
+ICCS College of Engineering and Management\\
+APJ Abdul Kalam Technological University (KTU), Kerala, India\\
+Email: abinroy501@gmail.com}
+
+\maketitle
+
+\begin{abstract}
+Accurate interpretation and documentation of fetal ultrasound examinations are essential for prenatal diagnosis and clinical decision-making. This paper presents Raven AI, an explainable multimodal research framework for comparing fetal ultrasound images with associated clinical reports. The framework combines image enhancement, visual feature extraction, clinical-text processing, semantic comparison, discrepancy detection, and reliability assessment. On a held-out test set of 701 images, the image-classification component achieved 58.35\% accuracy, 56.85\% macro precision, 58.10\% macro recall, 56.25\% macro F1-score, and a mean inference time of 75.48 ms. Because the available experimental resource does not provide sufficiently documented paired image--report ground truth, these quantitative results do not measure clinical report-verification accuracy. Raven AI is therefore presented as a reproducible research prototype and a foundation for future paired-data evaluation, not as a clinically validated or deployment-ready system.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Explainable Artificial Intelligence, Computer Vision, Natural Language Processing, Fetal Ultrasound, Clinical Report Verification, Multimodal Learning, Medical Image Analysis, Deep Learning, Clinical Decision Support.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{A}{rtificial} intelligence (AI) has become an important research tool in modern healthcare, supporting medical image analysis, clinical prediction, workflow automation, and decision support. Deep learning has substantially advanced computer-aided interpretation in radiology and other imaging domains, while multimodal learning has created new opportunities for jointly reasoning over images and clinical language \cite{rajpurkar2022ai,lecun2015deep,huang2021gloria,wang2022medclip}. In parallel, medical vision-language models have progressed from image--text representation learning toward report generation and interactive clinical reasoning \cite{radford2021clip,li2023blip2,li2023llavamed,moor2023medflamingo}.
+
+Fetal ultrasound is particularly suitable for AI-assisted analysis because it is widely used for prenatal assessment of fetal anatomy, growth, gestational development, and standard anatomical planes. Automated recognition of common fetal planes and fetal biometric measurements has been studied using convolutional neural networks, multitask learning, ensemble models, and more recent vision-language approaches \cite{burgos2020fetal,zhang2021quality,plotka2022fuvai,slimani2023biometry,krishna2023stacked,rauf2024planes}. Public fetal-ultrasound resources such as FETAL\_PLANES\_DB have further supported reproducible research in standard-plane recognition \cite{burgos2020fetal}.
+
+However, image analysis and clinical reporting are usually treated as separate tasks. A model may classify an ultrasound plane or estimate a biometric measurement without checking whether the written report faithfully describes the corresponding visual evidence. Conversely, automated report-generation systems can produce fluent text while still omitting findings or introducing unsupported statements. Recent work on radiology report generation and factuality evaluation has emphasized the importance of image--text alignment and clinically meaningful evaluation rather than purely lexical similarity \cite{jing2018report,wang2018tienet,chen2020memory,yu2023radcliq,yang2023m2kt,wang2025uncertainty,goswami2025medivlm}.
+
+This distinction motivates a different problem formulation: rather than asking an AI system to generate a report, can it act as an independent verification layer that compares the available visual evidence with a clinician-authored report? Such a system should identify agreement, omission, contradiction, and measurement mismatch, while providing evidence that allows a clinician to inspect the reason for the warning. The need for transparent AI is particularly important in clinical settings, where black-box predictions may be difficult to audit and where model outputs should support rather than replace professional judgment \cite{tjoa2021xai,selvaraju2017gradcam,lundberg2017shap,ribeiro2016lime,collins2024tripod}.
+
+Recent 2025--2026 work further demonstrates that multimodal models are being applied to fetal-ultrasound quality assessment and medical report generation, but these systems continue to face challenges involving factuality, dataset governance, generalization, and clinical validation \cite{bouachba2025fetal,zhang2026quality,arisoy2025medvag,li2025context,wang2025uncertainty}. These developments reinforce the relevance of a verification-oriented architecture that explicitly separates image evidence from textual claims.
+
+The present work introduces Raven AI, an explainable multimodal verification framework for fetal ultrasound reports. The system combines image enhancement, EfficientNet-B0 visual classification, contour- and edge-based biometric processing, structured clinical-text parsing, semantic comparison, discrepancy detection, and an interpretable Clinical Reliability Score (CRS). The prototype is implemented as a modular software pipeline with a FastAPI service, Streamlit review interface, SQLite case-history storage, and Docker-based reproducibility.
+
+The contributions of this work are fourfold. First, it formulates fetal ultrasound report checking as an image--report consistency problem rather than only as image classification or report generation. Second, it introduces a structured verification pipeline capable of representing matches, omissions, mismatches, overstatements, and measurement discrepancies. Third, it defines an interpretable reliability formulation combining semantic similarity, confidence, and discrepancy information. Fourth, it provides a reproducible prototype evaluation and explicitly separates software-level verification logic from clinical validation, avoiding the unsupported claim that image-classification performance represents end-to-end report-verification accuracy.
+
+The remainder of this paper is organized as follows. Section II reviews related work. Section III defines the research gap and research questions. Section IV states the problem. Section V presents the proposed methodology and system architecture. Section VI details the verification design and clinical interpretation. Section VII addresses reproducibility and software verification, and Section VIII outlines the evaluation design for future paired-data validation. Section IX discusses threats to validity, and Section X covers clinical workflow and safety considerations. Section XI gives the verification algorithm, followed by the mathematical formulation in Section XII. Section XIII summarizes the advantages of the framework. Section XIV describes implementation and experimental setup, and Section XV reports quantitative and qualitative results. Section XVI discusses the findings, Section XVII presents limitations, Section XVIII concludes the paper, and Section XIX outlines future work, followed by the data and ethics statement and references.
+
+\section{Related Work}
+
+\subsection{Deep Learning for Fetal Ultrasound}
+Deep learning has been widely investigated for fetal ultrasound standard-plane detection, image-quality assessment, anatomical analysis, and biometric measurement. Burgos-Artizzu \emph{et al.} evaluated deep convolutional models for common maternal-fetal ultrasound planes and released a large public dataset that became an important benchmark for subsequent work \cite{burgos2020fetal}. Zhang \emph{et al.} used multitask learning for automatic quality assessment of fetal sonographic standard planes, illustrating the importance of identifying anatomical structures before reliable measurement \cite{zhang2021quality}. P{\l}otka \emph{et al.} developed a spatio-temporal model for fetal ultrasound videos and showed that automated biometric measurements can approach experienced observer measurements under controlled conditions \cite{plotka2022fuvai}. Slimani \emph{et al.} subsequently investigated end-to-end automation of fetal biometry and amniotic-fluid assessment \cite{slimani2023biometry}.
+
+A systematic review by Fiorentino \emph{et al.} categorized fetal-ultrasound deep-learning research into standard-plane detection, anatomical-structure analysis, and biometric estimation, while emphasizing the remaining gap between benchmark performance and clinical translation \cite{fiorentino2023review}. More recent studies continue to explore ensemble learning, lightweight architectures, information fusion, and data augmentation for standard-plane classification \cite{krishna2023stacked,rauf2024planes,lpc2024sononet,tian2025diffusion}. The 2026 multicenter work of Zhang \emph{et al.} is particularly relevant because it combines standard-plane recognition with a vision-language model to assess examination completeness and provide explanations \cite{zhang2026quality}. Together, these studies establish that automated visual analysis of fetal ultrasound is feasible, but they do not by themselves solve the problem of checking whether a clinical narrative accurately reflects the images.
+
+\subsection{Medical Text Processing and Report Understanding}
+Transformer-based language models have become central to clinical text processing. BERT introduced bidirectional transformer pretraining for language understanding \cite{devlin2019bert}, while BioBERT adapted this paradigm to biomedical corpora and improved biomedical entity and relation extraction \cite{lee2020biobert}. ClinicalBERT further demonstrated the usefulness of transformer representations for clinical notes \cite{alsentzer2019clinicalbert}. For radiology, CheXbert showed that BERT-based models can extract clinically useful labels from free-text reports \cite{smit2020chexbert}. RadGraph extended structured report analysis by representing clinical entities and their relations, providing a basis for clinically oriented report evaluation \cite{jain2021radgraph}.
+
+Raven AI uses a lighter spaCy-based parsing layer \cite{honnibal2017spacy} rather than a large transformer as the primary report parser. The goal is not to claim state-of-the-art language understanding, but to provide a deterministic structured representation of findings, anatomical mentions, negation, and uncertainty that can be compared with visual outputs. This design also supports transparent auditing of the comparison logic.
+
+\subsection{Medical Image Report Generation and Multimodal Learning}
+Automatic medical report generation has evolved from hierarchical recurrent architectures to transformer and multimodal foundation-model approaches. Jing \emph{et al.} introduced a multitask framework that jointly predicts tags and generates report paragraphs \cite{jing2018report}. TieNet integrated text and image representations for thoracic disease classification and preliminary reporting \cite{wang2018tienet}. Chen \emph{et al.} introduced a memory-driven transformer for radiology report generation and evaluated it on IU X-Ray and MIMIC-CXR \cite{chen2020memory}. More recent work has focused on learned medical knowledge bases, explicit image--report alignment, multimodal federated learning, and large vision-language models \cite{yang2023m2kt,li2024federated,zhang2024dualstream,zhou2024lmrgg,li2025context,han2025dffg}.
+
+The multimodal representation-learning literature provides further motivation. CLIP established large-scale contrastive image--text representation learning \cite{radford2021clip}; GLoRIA adapted global-local image--text alignment to medical imaging \cite{huang2021gloria}; MedCLIP addressed the limited scale and false-negative problem of paired medical image--text data \cite{wang2022medclip}. LLaVA-Med, Med-Flamingo, BiomedGPT, and BLIP-2 demonstrate increasingly capable medical multimodal reasoning and generation \cite{li2023llavamed,moor2023medflamingo,zhang2023biomedgpt,li2023blip2}. Recent radiology systems such as MAIRA and MediVLM similarly emphasize multimodal alignment and report generation \cite{hyland2023maira,goswami2025medivlm}.
+
+Despite these advances, generation and verification remain distinct objectives. A fluent generated report can still contain clinically unsupported statements. SERPENT-VLM explicitly addresses hallucination reduction through self-refinement, while Wang \emph{et al.} proposed semantic-consistency-based uncertainty quantification for factuality assessment \cite{kapadnis2024serpent,wang2025uncertainty}. RadGraph F1 and RadCliQ further demonstrate that report evaluation benefits from clinically structured comparisons rather than relying only on generic language metrics \cite{jain2021radgraph,yu2023radcliq}. Raven AI adopts the same general principle but applies it to a fetal-ultrasound verification workflow in which the clinician-authored report is checked against image-derived evidence.
+
+\subsection{Explainable Artificial Intelligence in Healthcare}
+Explainability is important when AI is used as a clinical decision-support layer. Grad-CAM provides spatial explanations for convolutional predictions by identifying influential image regions \cite{selvaraju2017gradcam}. SHAP and LIME provide feature-attribution mechanisms that can be applied to different model classes \cite{lundberg2017shap,ribeiro2016lime}. Tjoa and Guan reviewed the broader requirements for medical XAI and emphasized the need to connect model explanations with clinical workflows \cite{tjoa2021xai}. Recent systematic evidence continues to show widespread use of saliency and attribution methods in healthcare XAI, while also highlighting the need for faithfulness, stability, and external validation \cite{xai2026review}.
+
+Raven AI does not treat explainability as a single heatmap. Instead, it combines structured evidence: the visual finding, the corresponding report mention, the discrepancy category, confidence tier, and the resulting reliability score. This is intended to provide an audit trail at the report-finding level.
+
+\section{Research Gap and Research Questions}
+Existing research establishes strong capabilities for fetal-ultrasound classification, biometric estimation, clinical text processing, multimodal alignment, report generation, and explainability. Nevertheless, these capabilities are usually evaluated independently. The specific task of determining whether a clinician-authored fetal ultrasound report is consistent with its underlying images remains comparatively less developed.
+
+The gap can be summarized in five observations. First, image analysis and clinical report processing are often evaluated as separate tasks. Second, report generation systems may produce omissions or hallucinated findings, motivating independent factuality checks. Third, generic image--text similarity does not necessarily identify the clinical reason for a mismatch. Fourth, binary verification does not adequately describe omission, contradiction, overstatement, or measurement discrepancy. Fifth, clinical deployment requires stronger validation, data governance, and reporting transparency than benchmark image classification alone.
+
+The journal study is therefore guided by the following research questions:
+\begin{enumerate}
+\item RQ1: Can a modular pipeline jointly represent visual findings and clinical report findings for consistency checking?
+\item RQ2: Can structured discrepancy categories provide more useful verification evidence than a single similarity score?
+\item RQ3: Can a reliability formulation combine semantic similarity, model confidence, and detected discrepancies into an interpretable decision-support signal?
+\item RQ4: What evidence is currently sufficient to evaluate the prototype, and which claims require paired clinical ground truth and external validation?
+\end{enumerate}
+
+\section{Problem Statement}
+Let an ultrasound examination contain one or more images and an associated clinical report. The system must determine whether the report is consistent with the image-derived evidence, while distinguishing between agreement, omission, contradiction, measurement mismatch, overstatement, and cases that cannot be assessed confidently.
+
+The problem is challenging because ultrasound images can contain speckle noise, low contrast, uneven brightness, motion deformation, and blurred boundaries. Clinical reports are also linguistically variable and may contain negation, uncertainty, shorthand, and measurement values. A useful verification system therefore requires a multimodal representation in which image-derived findings and report-derived findings can be compared at a common semantic and structural level.
+
+The objective is not autonomous diagnosis. The desired output is a decision-support record that answers four practical questions: what the image module detected, what the report states, whether the two agree, and why the system raised a warning. The clinician remains responsible for the final interpretation.
+
+\section{Proposed Methodology}
+Raven AI is organized as a six-stage pipeline: image acquisition, image enhancement, visual feature extraction, clinical text processing, multimodal verification, and explainable clinical decision support (Fig.~\ref{fig:architecture}). The resulting system outputs an agreement score, a Clinical Reliability Score, missing findings, contradictory findings, suggested corrections, and an explainable verification report.
+
+\subsection{Image Acquisition and Enhancement}
+Clinicians can submit one or more ultrasound images from a single examination through the prototype service. The intended input formats include common raster image formats and DICOM. The preprocessing stage standardizes image dimensions and applies an enhancement pathway. A lightweight OpenCV-based clarity pathway is the default, while Real-ESRGAN can be enabled as an optional super-resolution stage. Real-ESRGAN is designed for blind real-world super-resolution and is used here as an optional image-enhancement component rather than as a diagnostic model \cite{wang2021realesrgan}.
+
+The purpose of enhancement is to improve the visual quality available to the feature extractor. Enhancement does not create new clinical evidence and therefore should not be interpreted as improving diagnostic truth by itself. This distinction is important when evaluating any downstream verification result.
+
+\subsection{Visual Feature Extraction}
+Enhanced images are processed by an EfficientNet-B0 classifier initialized from ImageNet and fine-tuned for the six-class fetal-ultrasound task. EfficientNet provides a computationally efficient convolutional architecture based on compound scaling of depth, width, and resolution \cite{tan2019efficientnet}. The six evaluated classes are abdomen, femur, cerebellum, skull, ventricles, and four-chamber cardiac view.
+
+In addition to classification, OpenCV contour- and edge-based routines are used for biometric processing. The target measurements are biparietal diameter (BPD), head circumference (HC), abdominal circumference (AC), and femur length (FL). Canny edge detection provides a classical edge representation that can be used as part of the contour-processing pathway \cite{canny1986edge}. The resulting visual representation is converted into structured findings for downstream comparison.
+
+The use of a six-class classifier is consistent with the current experimental resource and should not be interpreted as a complete fetal anatomical taxonomy. The architecture is designed so that additional structures can be added later without changing the overall verification logic.
+
+\subsection{Clinical Report Processing}
+The clinician-authored report is parsed by a spaCy-based NLP layer \cite{honnibal2017spacy}. The parser performs tokenization, structure-keyword recognition, medical entity recognition, and rule-based handling of negation and uncertainty. For example, expressions corresponding to absence, possibility, or uncertainty should not be treated as equivalent positive findings.
+
+The output is a structured representation containing report mentions, status information, and measurements. This representation is deliberately interpretable and can be inspected before comparison. More advanced biomedical encoders such as BioBERT and ClinicalBERT are relevant alternatives for future experiments, but the current prototype uses the lighter parsing pipeline to maintain reproducibility and transparency \cite{lee2020biobert,alsentzer2019clinicalbert}.
+
+\subsection{Multimodal Verification Engine}
+The verification engine compares visual and textual findings at two levels. At the measurement level, AI-derived and report-derived values are compared using predefined tolerances. The current prototype uses 2 mm for BPD, 5 mm for HC, 5 mm for AC, and 2 mm for FL. At the structure level, detected anatomical structures are matched with report mentions and their negation state.
+
+The engine assigns comparison states such as \emph{match}, \emph{mismatch}, \emph{omission}, \emph{overstatement}, and \emph{not assessed}. Confidence tiers are used to prevent low-confidence visual detections from being treated as definitive evidence. The prototype uses high, medium, and low confidence bands centered at 0.8, 0.5, and 0.3 respectively.
+
+This structured comparison is related conceptually to clinically oriented radiology-report representations such as RadGraph, which explicitly represents entities and relations rather than treating a report as unstructured text \cite{jain2021radgraph}. Raven AI extends the idea to a paired image--report comparison workflow, although its current fetal implementation has not been clinically validated on a paired ground-truth dataset.
+
+\subsection{Explainable Clinical Decision Support}
+The final stage generates a case-level verification record. It identifies the report statement involved, the corresponding visual finding, the discrepancy type, confidence, and suggested action. An optional LLM-based narrative layer can render the structured result as clinician-readable prose. The narrative layer is not required for the core verification decision and should not be treated as an independent diagnostic authority.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\small, node distance=6mm and 7mm, >=Latex]
+\tikzset{box/.style={draw, rounded corners, align=center, minimum height=11mm, minimum width=31mm}, wide/.style={draw, rounded corners, align=center, minimum height=13mm, minimum width=38mm}, arrow/.style={->, thick}}
+\node[box] (img) {Ultrasound\\Images};
+\node[box, right=of img] (enh) {Image Enhancement \& Preprocessing};
+\node[box, right=of enh] (vis) {EfficientNet-B0\\+ Biometry};
+\node[box, below=of img] (rep) {Clinical\\Report};
+\node[box, right=of rep] (nlp) {Clinical Text\\Processing};
+\node[box, right=of nlp] (cmp) {Multimodal\\Verification};
+\node[wide, right=of cmp] (xai) {Explainable Decision Support\\Reliability + Discrepancies + Suggestions};
+\draw[arrow] (img) -- (enh);
+\draw[arrow] (enh) -- (vis);
+\draw[arrow] (rep) -- (nlp);
+\draw[arrow] (nlp) -- (cmp);
+\draw[arrow] (vis) -- (cmp);
+\draw[arrow] (cmp) -- (xai);
+\node[draw, dashed, rounded corners, fit=(enh)(vis), inner sep=4mm, label={[align=center]above:Visual Evidence Pipeline}] {};
+\node[draw, dashed, rounded corners, fit=(rep)(nlp), inner sep=4mm, label={[align=center]below:Clinical Text Pipeline}] {};
+\end{tikzpicture}
+\caption{Journal-version architecture of Raven AI. Visual evidence and clinical text are processed independently before structured multimodal comparison and explainable decision support.}
+\label{fig:architecture}
+\end{figure*}
+
+\section{Verification Design and Clinical Interpretation}
+
+\subsection{Finding-Level Verification Taxonomy}
+The verification task is defined at the level of individual clinical findings rather than only at the level of the complete report. This distinction is important because a report may contain several correct statements together with one unsupported measurement or one omitted anatomical observation. Treating the entire report as a single text sequence would obscure these differences and would make the final decision difficult to audit.
+
+Raven AI therefore distinguishes several comparison outcomes. A \emph{match} indicates that a visual finding and a report statement are compatible within the available evidence. A \emph{measurement mismatch} indicates that the reported biometric value differs from the image-derived estimate beyond the configured tolerance. An \emph{omission} indicates that an image-derived finding has no corresponding positive report statement. An \emph{overstatement} indicates that the report asserts a finding that is not supported by the available visual output. A \emph{contradiction} indicates that the report and visual representation express incompatible states, including cases involving negation. Finally, \emph{not assessed} is used when the available evidence is insufficient for a reliable comparison.
+
+This taxonomy is intentionally more descriptive than a binary classifier. It allows a clinician to inspect the specific reason for a warning and provides a natural interface for future expert annotation. It is also consistent with the broader direction of clinically structured report evaluation, where entity- and relation-level information can be more informative than global text similarity alone \cite{jain2021radgraph,yu2023radcliq}.
+
+\subsection{Measurement Verification}
+Fetal biometry is a central part of routine ultrasound assessment. In the present prototype, the visual pathway includes routines for biparietal diameter, head circumference, abdominal circumference, and femur length. The report parser extracts corresponding measurements when they are explicitly stated. The verification engine then compares the two values using predefined tolerance bands.
+
+The tolerance mechanism is intended to avoid treating small numerical differences as automatic contradictions. The current prototype uses 2 mm for BPD, 5 mm for HC, 5 mm for AC, and 2 mm for FL. These values are implementation parameters rather than clinically validated error thresholds. Consequently, a journal-level clinical study should evaluate the tolerances against expert measurements and, where appropriate, reference standards used in the target clinical workflow.
+
+A measurement comparison also needs contextual information. A numerical value can be syntactically correct while being associated with the wrong anatomical structure, and a report may describe a measurement as approximate or uncertain. The text-processing layer therefore retains the associated structure and uncertainty information whenever it is available. This prevents the verification engine from reducing every numerical comparison to a simple absolute difference.
+
+\subsection{Handling Negation and Uncertainty}
+Clinical reports frequently contain expressions such as absence of a finding, possible abnormality, or uncertain observation. A verification system that ignores these linguistic states can produce false contradictions. Raven AI therefore uses rule-based negation and uncertainty handling in the report-processing stage.
+
+The parser converts these expressions into structured states before comparison. A statement that a structure is normal is not treated as equivalent to a statement that the structure is absent, and an uncertain observation is not treated as a definitive positive finding. This explicit representation also provides a transparent path for debugging because the system can expose the text span and the state assigned by the parser.
+
+The current implementation deliberately uses a rule-based approach rather than claiming that a trained clinical language model has solved negation and uncertainty. Biomedical transformer models such as BioBERT and ClinicalBERT provide possible future alternatives, but replacing the parser would require a new experimental evaluation rather than an assumption of improved performance \cite{lee2020biobert,alsentzer2019clinicalbert}.
+
+\subsection{Confidence Propagation}
+Visual classification errors can propagate into multimodal verification. For this reason, the verification engine associates findings with confidence tiers rather than treating every classifier output as equally reliable. The current prototype uses high, medium, and low confidence bands centered at 0.8, 0.5, and 0.3.
+
+Confidence is used as supporting information rather than as proof of clinical correctness. A high-confidence classification can still be wrong, while a low-confidence output can contain useful evidence. The intended role of confidence is therefore to influence the reliability computation and to communicate uncertainty to the user. This design is consistent with the paper's decision-support orientation: the system should surface evidence for review rather than issue an autonomous diagnosis.
+
+\subsection{Explainability at the Decision Level}
+Raven AI treats explainability as a structured decision record. For each warning, the system can associate the relevant image-derived finding, report-derived statement, discrepancy type, confidence information, and suggested action. This is different from providing only a visual saliency map. Saliency methods such as Grad-CAM can help identify influential image regions, but a clinical report reviewer also needs to know which textual statement triggered the comparison and what type of inconsistency was detected \cite{selvaraju2017gradcam}.
+
+The resulting explanation is therefore intended to answer four questions: what evidence was extracted from the image, what the report stated, how the two representations were compared, and why the system produced its final status. An optional LLM-based narrative layer can convert the structured output into clinician-readable prose. The narrative generator is deliberately separated from the core verification logic so that generated wording does not determine the underlying comparison result.
+
+\section{Reproducibility and Software Verification}
+
+The prototype was designed as a modular research implementation so that image processing, visual classification, report parsing, comparison logic, and presentation can be tested independently. The full software stack and hardware configuration are documented in Section~\ref{sec:swhw}; this section focuses on what the software verification does and does not establish.
+
+The verification and comparison logic is covered by automated unit- and integration-test procedures. These tests establish software-level correctness of the comparison rules and data flow. They do not establish clinical validity. This distinction is important because a software test can demonstrate that a tolerance rule is applied correctly while providing no evidence that the tolerance itself is clinically appropriate.
+
+The implementation also separates optional components from required components. OpenCV provides the lightweight default enhancement pathway, while Real-ESRGAN is optional. The LLM-based narrative layer is also optional and is not required for the core verification decision. This separation reduces the risk that an unavailable external model is mistaken for a required part of the validated image-classification experiment.
+
+\subsection{Separation Between Software Validation and Clinical Validation}
+A central methodological principle of this study is that software correctness and clinical validity are different evaluation targets. The unit and integration tests address whether the implementation executes the specified comparison logic. The image-classification experiment measures the performance of the visual component on the held-out test set. Neither evaluation establishes that Raven AI can accurately verify real clinical reports.
+
+End-to-end clinical verification would require paired images and reports with expert adjudication. Such a dataset would allow each report finding to be labeled as supported, contradicted, omitted, uncertain, or otherwise not assessable. The present study does not have that resource, so the paper does not convert the constructed verification examples into clinical accuracy claims.
+
+\section{Evaluation Design for Future Paired-Data Validation}
+
+The current evaluation establishes the performance of the image-classification component and documents the behavior of the verification logic. A future paired-data study can build directly on this framework without changing the central research question. Each ultrasound examination would be associated with the corresponding clinician-authored report and an expert reference annotation. The expert annotation should operate at the finding level so that both positive and negative evidence can be evaluated.
+
+A suitable evaluation protocol would separate cases at the patient or examination level to prevent leakage between training and test sets. Where data are collected from multiple hospitals or ultrasound machines, site-level or device-level external testing would provide a stronger assessment of generalization. The protocol should also preserve the distinction between image classification and report verification, because a strong visual classifier does not automatically imply accurate report checking.
+
+The primary end-to-end metrics should include precision, recall, F1-score, sensitivity, specificity, and calibration for the verification decision. Additional finding-level metrics should separately quantify omission detection, contradiction detection, and measurement-mismatch detection. Agreement between the system and expert reviewers can be summarized using appropriate agreement statistics. Confidence intervals should be reported when sample size permits, and confidence-score calibration should be assessed before interpreting the Clinical Reliability Score clinically.
+
+Ablation experiments would provide further evidence for the contribution of each module. Candidate comparisons include image-only classification, text-only extraction, semantic similarity without discrepancy rules, multimodal comparison without confidence propagation, and the complete Raven AI pipeline. Such experiments would answer whether each component contributes measurable value rather than assuming that architectural complexity automatically improves verification.
+
+Reader studies are another important future step. Radiologists or obstetricians could review reports with and without Raven AI assistance, measuring changes in discrepancy detection, review time, and confidence. These studies should be designed to avoid automation bias and should preserve clinician authority over the final diagnosis. The purpose of Raven AI is decision support, so human interaction is part of the eventual evaluation target.
+
+\section{Threats to Validity}
+
+Several threats to validity should be considered when interpreting the current results. The first is dataset scope. The image-classification experiment uses a curated six-class subset and therefore does not represent every fetal anatomical plane, pathology, gestational age, acquisition protocol, or clinical setting. Performance on this subset should not be generalized automatically to routine clinical populations.
+
+The second threat is the absence of paired report ground truth. Because the verification engine has not been evaluated against a sufficiently documented clinical reference set, the current qualitative examples demonstrate intended behavior rather than measured diagnostic performance. This is the most important limitation when interpreting the multimodal contribution.
+
+The third threat concerns implementation assumptions. The NLP component is rule-based and may be sensitive to wording, abbreviations, and report templates. The image-processing pathway also depends on the quality of the input image and the behavior of the selected enhancement configuration. These dependencies should be quantified in future robustness experiments.
+
+The fourth threat concerns external validity. The available experiment does not establish performance across different institutions, ultrasound manufacturers, operators, or patient populations. A multicenter study with external testing is therefore required before any clinical deployment claim can be made.
+
+Finally, the Clinical Reliability Score contains parameters that have not yet been clinically calibrated. The score is useful as an interpretable design construct, but its numerical value should not be treated as a validated probability of report correctness. Calibration against expert-labeled paired cases is required before clinical interpretation.
+
+\section{Clinical Workflow and Safety Considerations}
+
+Raven AI is designed as a verification layer within a clinician-led workflow rather than as an autonomous diagnostic system. The intended sequence begins with an ultrasound examination and its associated report. The image pathway produces structured visual evidence, while the text pathway produces structured report evidence. The verification engine then compares these representations and returns a review-oriented result. This ordering is important because it preserves a separation between evidence extraction and clinical interpretation.
+
+The output is intended to support a review decision. A \emph{Consistent} result indicates that no discrepancy was identified by the implemented rules and available evidence; it does not prove that the report is clinically correct. A \emph{Needs Verification} result indicates that a discrepancy, insufficient confidence, or comparison failure warrants additional review. This distinction prevents the system's status label from being interpreted as a definitive diagnosis.
+
+The architecture also permits selective inspection. A reviewer can examine the image-derived finding, the report-derived finding, the comparison category, and the confidence information rather than relying only on a final score. This is particularly relevant for medical AI because explanations should support the clinical task instead of simply providing a model-centric visualization. The structured output can also be stored for later review in the prototype's case-history database, allowing the verification process to be examined after the initial interaction.
+
+The current implementation exposes the prototype through both a FastAPI backend and a Streamlit dashboard. These interfaces are implementation details rather than methodological contributions. Their role is to provide an input and review path for the research prototype. The core scientific workflow remains the multimodal transformation from ultrasound evidence and clinical text into structured comparison results.
+
+From a safety perspective, the framework has deliberately conservative boundaries. It does not claim that an image classifier can establish a complete fetal diagnosis, does not claim that a generated explanation is clinically authoritative, and does not treat the Clinical Reliability Score as a calibrated probability. These boundaries are necessary because the current experiment lacks paired clinical ground truth. They also provide a clear specification for future validation: every clinical claim made by the system should be traceable to an evaluated component and an appropriate reference standard.
+
+\subsection{Data Governance and Reproducibility Requirements}
+
+The present image-classification experiments use a publicly available, de-identified fetal-ultrasound resource and do not introduce new patient data. The absence of paired real clinical reports is a limitation for verification research, but it also means that the current study does not claim to have clinically validated the report-checking function. Future paired-data collection would require appropriate institutional review, data-use agreements, privacy safeguards, and documentation of the provenance and labeling process.
+
+For a future journal-scale evaluation, dataset documentation should include the acquisition setting, ultrasound devices where available, examination-level split strategy, annotation procedure, and the relationship between images and reports. Patient-level separation is particularly important because multiple images from the same examination can otherwise leak information between training and test partitions. External validation should also be considered when data from multiple institutions become available.
+
+Reproducibility should extend beyond source code. A complete experimental record should include the exact dataset version, preprocessing configuration, trained-model checkpoint, software dependencies, random seeds where applicable, evaluation scripts, and definitions of every reported metric. The current paper provides the principal software stack, hardware configuration, training settings, and evaluation measures, while explicitly identifying the components that remain unvalidated clinically.
+
+\section{Algorithm}
+The verification procedure is summarized below. The algorithm is retained from the prototype formulation.
+
+\begin{algorithm}[t]
+\caption{Raven AI Verification Pipeline}
+\begin{algorithmic}[1]
+\State Input: Ultrasound Images $U$, Clinical Report $R$
+\State Enhance images; extract visual features
+\State Parse report; extract medical findings
+\State Compare image findings with report findings
+\State Compute semantic similarity $S$
+\If{$S \geq T$}
+\State Report = Consistent
+\Else
+\State Detect missing findings and contradictions
+\State Generate suggestions
+\EndIf
+\State Compute reliability score; generate explainable report
+\State \Return Final verification
+\end{algorithmic}
+\end{algorithm}
+
+\section{Mathematical Formulation}
+Let $I=\{i_1,i_2,\ldots,i_n\}$ be the set of ultrasound images, with visual features $F_v=f(I)$, where $f(\cdot)$ is the computer vision model. Let $R$ be the text report, with extracted text features $F_t=g(R)$, where $g(\cdot)$ is the clinical NLP encoder. The normalized semantic similarity is
+\begin{equation}
+S=\frac{1+\cos(F_v,F_t)}{2}, \qquad 0\le S\le1 .
+\end{equation}
+The Clinical Reliability Score is
+\begin{equation}
+CRS=\alpha S+\beta C-\gamma E, \qquad \alpha+\beta+\gamma=1,
+\end{equation}
+where $C$ is a confidence score and $E \in [0,1]$ is a normalized discrepancy score. The final decision is
+\begin{equation}
+D=
+\begin{cases}
+\text{Consistent}, & CRS\ge\tau\\
+\text{Needs Verification}, & CRS<\tau
+\end{cases}
+\end{equation}
+where $\tau$ is the decision threshold.
+
+The formulation is intentionally interpretable. $S$ represents image--text semantic agreement, $C$ captures confidence in the extracted evidence, and $E$ penalizes detected discrepancies. The current study does not claim that the weights or threshold are clinically calibrated; that calibration requires a paired expert-labeled verification dataset.
+
+\section{Advantages of the Proposed Framework}
+Compared with single-modality image classification and report-generation systems, Raven AI provides five practical advantages. First, it treats the clinical report as an object to be checked rather than simply generated. Second, it preserves separate visual and textual evidence streams before comparison. Third, it categorizes discrepancies rather than returning only a binary score. Fourth, it provides an interpretable reliability formulation. Fifth, its modular design allows the modality-specific visual encoder and text processor to be replaced while retaining the comparison and explanation layers.
+
+These advantages should be interpreted as architectural properties rather than claims of clinical superiority. The current evaluation demonstrates the feasibility of the prototype pipeline but does not establish that Raven AI reduces clinical errors in practice.
+
+\section{Implementation and Experimental Setup}
+
+\subsection{Software and Hardware Environment}
+\label{sec:swhw}
+Raven AI was implemented as a Python research prototype. TensorFlow/Keras is used for the EfficientNet-B0 classifier, OpenCV for image processing and contour-based routines, an optional PyTorch-based Real-ESRGAN implementation for enhancement, and spaCy for NLP parsing. A FastAPI backend exposes the service, a Streamlit dashboard provides clinician-facing review, SQLite stores case-history information, and Docker Compose supports reproducible deployment. The experiments reported in the current manuscript were run on a workstation equipped with an Intel Core i5-13450HX processor, NVIDIA GeForce RTX 4050 GPU, and 24 GB DDR5 RAM.
+
+The prototype includes automated unit and integration tests for comparison logic. These tests establish software correctness for the implemented rules but are not a substitute for clinical validation. This distinction is central to the interpretation of the results.
+
+\subsection{Dataset and Experimental Protocol}
+The image-classification experiments use a curated six-class subset derived from FETAL\_PLANES\_DB, a public maternal-fetal ultrasound collection containing routinely acquired screening images from multiple operators and ultrasound machines \cite{burgos2020fetal}. The public dataset is widely used for standard-plane recognition and includes expert-labeled maternal-fetal ultrasound images. Recent literature continues to use this dataset as a benchmark for fetal-plane classification and multimodal ultrasound quality assessment \cite{lpc2024sononet,tian2025diffusion,zhang2026quality}.
+
+The current experiment uses a held-out test set of 701 images. The train/validation/test protocol is 80/10/10 as documented in the prototype. The six evaluated classes are abdomen, femur, cerebellum, skull, ventricles, and four-chamber cardiac view. The reported classification metrics are accuracy, macro precision, macro recall, macro F1-score, and mean inference time.
+
+Crucially, the available repository does not contain sufficiently documented paired image--clinical-report ground truth for quantitative report-verification evaluation. No real paired patient reports were used to produce the reported classification metrics. The qualitative verification examples in this study are constructed illustrations of the comparison logic. Consequently, the end-to-end verification task is presented as a prototype capability rather than as a clinically validated prediction task.
+
+\subsection{Training Protocol}
+Table~\ref{tab:training} summarizes the documented training protocol.
+
+\begin{table}[t]
+\caption{Training and implementation configuration.}
+\label{tab:training}
+\centering
+\small
+\begin{tabular}{ll}
+\toprule
+Component & Setting\\
+\midrule
+Backbone & EfficientNet-B0 (ImageNet initialization)\\
+Input resolution & $224\times224$\\
+Optimizer & Adam\\
+Learning rate & $5\times10^{-4}$ / $1\times10^{-5}$ fine-tuning\\
+Batch size & 16\\
+Loss & Focal loss + label smoothing\\
+Training strategy & Two-phase transfer learning\\
+Early stopping & Validation accuracy\\
+Augmentation & Flip, brightness/contrast, crop, noise\\
+Test set & 701 images\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The training configuration is consistent with a transfer-learning setting designed for a relatively small medical-image dataset. The use of focal loss and augmentation addresses class imbalance and visual variability, while two-phase training separates broad feature adaptation from fine-tuning.
+
+\subsection{Evaluation Metrics}
+For the image-classification component, accuracy is computed as the fraction of correctly classified images. Macro precision, macro recall, and macro F1 are calculated by averaging the corresponding per-class values so that each class contributes equally. The confusion matrix is used to derive per-class performance. Mean inference time is reported as the average processing time of the classification component.
+
+The report-verification workflow is assessed qualitatively because a paired ground-truth benchmark is not available. Agreement, reliability, and discrepancy outputs are therefore described as system outputs rather than externally validated clinical metrics.
+
+\section{Experimental Results}
+
+\subsection{Overall Classification Performance}
+The held-out test set contains 701 images, of which 409 are correctly classified, producing an accuracy of 58.35\% (Table~\ref{tab:performance}). Macro precision is 56.85\%, macro recall is 58.10\%, macro F1-score is 56.25\%, and mean processing time is 75.48 ms. Specificity is not reported because, for this multiclass task, it requires an explicitly defined one-versus-rest aggregation and was not retained in the documented evaluation protocol.
+
+For additional statistical context, treating each held-out prediction as a Bernoulli outcome gives a Wilson 95\% confidence interval for accuracy of approximately 54.68--61.93\%. This interval is descriptive and does not account for potential dependence among images from the same examination or patient.
+
+\begin{table}[t]
+\caption{Overall performance on the 701-image held-out test set.}
+\label{tab:performance}
+\centering
+\begin{tabular}{lc}
+\toprule
+Metric & Value\\
+\midrule
+Accuracy & 58.35\%\\
+Macro precision & 56.85\%\\
+Macro recall & 58.10\%\\
+Macro F1-score & 56.25\%\\
+Average processing time & 75.48 ms\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Per-Class Analysis}
+The confusion matrix contains six classes. Table~\ref{tab:perclass} reports per-class precision, recall, and F1 derived directly from the matrix. The four-chamber cardiac view and femur classes show comparatively stronger F1 performance, while skull classification has high precision but low recall. This pattern indicates that some classes are easier to recognize reliably than others and that the aggregate macro F1 should not be interpreted as uniform performance across anatomical views.
+
+\begin{table}[t]
+\caption{Per-class performance on the 701-image held-out test set.}
+\label{tab:perclass}
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Class & Support & Prec. & Recall & F1\\
+\midrule
+Abdomen & 84 & 62.86\% & 52.38\% & 57.14\%\\
+Femur & 104 & 69.66\% & 97.12\% & 81.12\%\\
+Cerebellum & 82 & 36.92\% & 58.54\% & 45.28\%\\
+Skull & 179 & 73.91\% & 18.99\% & 30.22\%\\
+Ventricles & 79 & 35.57\% & 67.09\% & 46.49\%\\
+Four-chamber & 173 & 80.12\% & 74.57\% & 77.25\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Confusion Matrix}
+Table~\ref{tab:confusion} reports the confusion matrix used to derive the per-class analysis. The dominant error pattern is the confusion between skull, cerebellum, and ventricles. This is plausible for a plane-classification task because these views share anatomical context and can contain overlapping visual cues. However, the observed confusion should be treated as an empirical result of this dataset rather than as a clinical explanation.
+
+\begin{table}[t]
+\caption{Confusion matrix for the 701-image held-out test set.}
+\label{tab:confusion}
+\centering
+\begin{tabular}{lrrrrrr}
+\toprule
+ & Ab & Fe & Ce & Sk & Ve & 4C\\
+\midrule
+Ab & 44 & 16 & 1 & 0 & 0 & 23\\
+Fe & 0 & 101 & 0 & 2 & 0 & 1\\
+Ce & 3 & 3 & 48 & 4 & 21 & 3\\
+Sk & 3 & 6 & 56 & 34 & 75 & 5\\
+Ve & 0 & 2 & 19 & 5 & 53 & 0\\
+4C & 20 & 17 & 6 & 1 & 0 & 129\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Qualitative Verification Behavior}
+The verification engine is designed to identify matching observations, missing findings, contradictions, overstatements, and measurement mismatches. Representative constructed cases are summarized in Table~\ref{tab:qual}. These examples demonstrate the intended behavior of the comparison rules but are not evidence of clinical sensitivity or specificity.
+
+\begin{table}[t]
+\caption{Illustrative verification outputs. Examples are constructed demonstrations, not patient cases.}
+\label{tab:qual}
+\centering
+\small
+\begin{tabular}{p{0.9cm}p{1.35cm}p{1.45cm}p{1.7cm}}
+\toprule
+View & Report & Decision & Explanation\\
+\midrule
+Head & Normal HC & Consistent & No discrepancy\\
+Femur & FL omitted & Check report & Missing FL\\
+Abd. & Normal & Check report & Image--text mismatch\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Comparison With Existing Approaches}
+Table~\ref{tab:comparison} summarizes the conceptual distinction between representative classes of systems. The comparison is qualitative because the tasks and datasets differ substantially. It should not be interpreted as a head-to-head benchmark.
+
+\begin{table}[t]
+\caption{Conceptual comparison of system capabilities.}
+\label{tab:comparison}
+\centering
+\small
+\begin{tabular}{p{2.2cm}ccc}
+\toprule
+Approach & Multi-modal & XAI & Verification\\
+\midrule
+CNN classifier & No & Limited & No\\
+Clinical LM & Text only & Partial & No\\
+Medical VLM & Yes & Partial & Usually no\\
+Raven AI prototype & Yes & Yes & Yes\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+The quantitative results demonstrate that the visual component is operational and lightweight, but they also show why the proposed framework should not be described as clinically validated report verification. The 58.35\% accuracy and 56.25\% macro F1 indicate that the six-class visual classifier remains imperfect. In particular, the skull class has low recall (18.99\%), while femur (97.12\%) and four-chamber (74.57\%) views are substantially stronger. Any verification engine that consumes these predictions must therefore propagate uncertainty rather than treating every visual output as ground truth.
+
+The discrepancy-aware architecture addresses this issue conceptually by separating visual evidence, report evidence, and the final verification decision. This separation is important because a report can be wrong even when the image classifier is correct, and an image classifier can be uncertain even when the report is accurate. A verification framework should expose both sources of uncertainty rather than collapsing them into a single black-box prediction.
+
+The proposed CRS is similarly intended as an interpretable aggregation mechanism. Its components have intuitive meanings: semantic similarity rewards agreement, confidence reflects evidence strength, and discrepancy penalizes detected errors. However, the current study does not have expert-labeled paired image--report cases from which to calibrate the weights $\alpha$, $\beta$, $\gamma$, or the decision threshold $\tau$. The formula should therefore be interpreted as a model specification rather than a clinically calibrated score.
+
+The literature provides several complementary lessons. Fetal-ultrasound research demonstrates that standard-plane detection and biometric measurement can be automated, but performance varies by anatomical view and dataset \cite{fiorentino2023review,plotka2022fuvai,slimani2023biometry}. Multimodal medical AI demonstrates that image--text alignment can improve representation learning and report generation \cite{huang2021gloria,wang2022medclip,yang2023m2kt}. Report-evaluation studies show that clinically meaningful comparison requires more than generic text overlap \cite{jain2021radgraph,yu2023radcliq}. Recent factuality work reinforces the importance of uncertainty and hallucination detection in medical report generation \cite{wang2025uncertainty,goswami2025medivlm}. Raven AI combines these principles in a verification-oriented pipeline rather than a generation-first pipeline.
+
+The most important implication for a journal study is therefore methodological: the next validation stage must evaluate the actual verification task. A suitable paired dataset would contain ultrasound examinations, clinician-authored reports, and expert adjudication of whether each report finding is supported, contradicted, omitted, or uncertain. Such a benchmark would allow direct measurement of verification sensitivity, specificity, macro F1, calibration, and agreement with experts. It would also enable ablation studies comparing image-only, text-only, similarity-only, and full multimodal verification.
+
+Recent 2026 fetal-ultrasound work using multimodal quality assessment illustrates the direction of this field: large datasets, external evaluation, and reader studies can connect technical predictions to clinical workflow outcomes \cite{zhang2026quality}. Raven AI currently provides the software architecture and verification logic needed for such a study, but the clinical evidence must be generated separately.
+
+\section{Limitations}
+This study has several limitations. First, the main experimental dataset contains ultrasound images rather than a sufficiently documented set of paired clinical reports and expert verification labels. Therefore, the classification metrics cannot be interpreted as end-to-end report-verification performance. Second, the six-class visual task is narrower than the complete set of fetal anatomical structures and clinical findings encountered in routine practice. Third, the rule-based NLP layer may not capture the full linguistic variability of real clinical reports. Fourth, the optional LLM narrative layer is not independently evaluated for factuality in this study. Fifth, the current results come from a single experimental setting and do not establish external generalization.
+
+There are also dataset-governance considerations. Recent work has highlighted potential ethical and representational biases in publicly available fetal-ultrasound datasets \cite{fiorentino2025bias}. Public datasets are valuable for reproducibility, but they should not automatically be treated as representative of every population, device, operator, gestational age, or clinical setting. A journal-level validation should therefore report patient-level splits, site-level splits, device diversity, demographic information where ethically permissible, and external validation.
+
+Finally, clinical deployment would require prospective evaluation, institutional governance, appropriate data-use agreements, privacy protections, regulatory assessment, and human-factors studies. The current prototype is not intended to replace sonographers, radiologists, obstetricians, or other qualified clinicians.
+
+\section{Conclusion}
+This paper presented Raven AI, an explainable multimodal framework for examining consistency between fetal ultrasound images and clinical reports. The system integrates image enhancement, EfficientNet-B0 visual analysis, biometric processing, clinical-text parsing, structured discrepancy detection, semantic comparison, and explainable decision support. The retained algorithm and Clinical Reliability Score provide a transparent representation of how visual and textual evidence can be combined.
+
+On a held-out set of 701 images, the visual classification component achieved 58.35\% accuracy, 56.85\% macro precision, 58.10\% macro recall, and 56.25\% macro F1, with an average processing time of 75.48 ms. These results demonstrate that the image-analysis component is computationally practical for a research prototype, while the per-class results reveal substantial variation among anatomical views.
+
+The central limitation is also the central opportunity for future research: the available experimental resource does not provide sufficiently documented paired image--report ground truth for quantitative clinical verification. Accordingly, the present work should be understood as a reproducible verification prototype and methodological foundation rather than a clinically validated diagnostic system. A properly governed paired dataset, expert adjudication, external validation, and reader studies are required before the proposed reliability score can be interpreted clinically.
+
+\section{Future Work}
+Future work should focus first on constructing or obtaining a properly governed paired ultrasound-image/report dataset with expert verification labels. Each report could be annotated at the finding level for agreement, omission, contradiction, measurement discrepancy, uncertainty, and overstatement. This would permit direct evaluation of the verification engine.
+
+Second, future experiments should compare multiple visual encoders, clinical text encoders, and multimodal fusion strategies. EfficientNet-B0 can serve as a lightweight baseline, while vision transformers and medical vision-language encoders can be evaluated as stronger alternatives \cite{dosovitskiy2021vit,wang2022medclip,zhang2026quality}.
+
+Third, ablation experiments should isolate the contribution of image enhancement, visual classification, NLP parsing, semantic similarity, discrepancy rules, and explainability. Fourth, the CRS should be calibrated against expert assessments, with confidence intervals and calibration curves. Fifth, external validation should include multiple hospitals, ultrasound machines, operators, and patient populations.
+
+Sixth, future work can investigate multilingual clinical reports, including Indian regional languages, provided suitable clinical language resources and validation are available. Seventh, integration with PACS and hospital information systems should be considered only after security, privacy, interoperability, human-factors, and regulatory requirements have been addressed. Finally, the system should be evaluated prospectively as a clinician-assistance tool, measuring whether warnings improve report completeness and reduce clinically relevant discrepancies without increasing unnecessary review burden.
+
+\section*{Data and Ethics Statement}
+The image-classification experiments use the publicly available FETAL\_PLANES\_DB dataset and do not involve newly collected patient data. The present study does not use real paired clinical reports or paired patient report ground truth for quantitative verification evaluation. The verification examples included in the manuscript are constructed demonstrations of the implemented comparison logic and are not patient cases. Any future study using paired clinical image--report data should obtain appropriate institutional ethics approval, data-use agreements, privacy protections, and expert annotation procedures. The manuscript follows the principle of transparent reporting for clinical AI studies, consistent with current reporting guidance such as TRIPOD+AI \cite{collins2024tripod}.
+
+\section*{Acknowledgment}
+The author thanks the Department of Computer Science and Engineering, ICCS College of Engineering and Management, APJ Abdul Kalam Technological University, for academic support, and the project supervisor, faculty members, and peers who provided feedback and encouragement throughout this work.
+
+\balance
+\begin{thebibliography}{99}
+
+\bibitem{rajpurkar2022ai}
+P. Rajpurkar, E. Chen, O. Banerjee, and E. J. Topol, ``AI in health and medicine,'' \emph{Nature Medicine}, vol. 28, pp. 31--38, 2022.
+
+\bibitem{lecun2015deep}
+Y. LeCun, Y. Bengio, and G. Hinton, ``Deep learning,'' \emph{Nature}, vol. 521, pp. 436--444, 2015.
+
+\bibitem{tan2019efficientnet}
+M. Tan and Q. V. Le, ``EfficientNet: Rethinking model scaling for convolutional neural networks,'' in \emph{Proc. ICML}, 2019, pp. 6105--6114.
+
+\bibitem{dosovitskiy2021vit}
+A. Dosovitskiy \emph{et al.}, ``An image is worth 16x16 words: Transformers for image recognition at scale,'' in \emph{Proc. ICLR}, 2021.
+
+\bibitem{vaswani2017attention}
+A. Vaswani \emph{et al.}, ``Attention is all you need,'' in \emph{Proc. NeurIPS}, 2017, pp. 5998--6008.
+
+\bibitem{devlin2019bert}
+J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, ``BERT: Pre-training of deep bidirectional transformers for language understanding,'' in \emph{Proc. NAACL-HLT}, 2019, pp. 4171--4186.
+
+\bibitem{lee2020biobert}
+J. Lee \emph{et al.}, ``BioBERT: A pre-trained biomedical language representation model for biomedical text mining,'' \emph{Bioinformatics}, vol. 36, no. 4, pp. 1234--1240, 2020.
+
+\bibitem{alsentzer2019clinicalbert}
+E. Alsentzer \emph{et al.}, ``Publicly available clinical BERT embeddings,'' in \emph{Proc. Clinical NLP Workshop}, 2019, pp. 72--78.
+
+\bibitem{canny1986edge}
+J. Canny, ``A computational approach to edge detection,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. PAMI-8, no. 6, pp. 679--698, 1986.
+
+\bibitem{honnibal2017spacy}
+M. Honnibal and I. Montani, ``spaCy 2: Natural language understanding with Bloom embeddings, convolutional neural networks and incremental parsing,'' 2017.
+
+\bibitem{wang2021realesrgan}
+X. Wang, L. Xie, C. Dong, and Y. Shan, ``Real-ESRGAN: Training real-world blind super-resolution with pure synthetic data,'' in \emph{Proc. IEEE/CVF ICCV Workshops}, 2021, pp. 1905--1914.
+
+\bibitem{selvaraju2017gradcam}
+R. R. Selvaraju \emph{et al.}, ``Grad-CAM: Visual explanations from deep networks via gradient-based localization,'' in \emph{Proc. IEEE ICCV}, 2017, pp. 618--626.
+
+\bibitem{lundberg2017shap}
+S. M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Proc. NeurIPS}, 2017.
+
+\bibitem{ribeiro2016lime}
+M. T. Ribeiro, S. Singh, and C. Guestrin, ``Why should I trust you?: Explaining the predictions of any classifier,'' in \emph{Proc. ACM KDD}, 2016, pp. 1135--1144.
+
+\bibitem{tjoa2021xai}
+E. Tjoa and C. Guan, ``A survey on explainable artificial intelligence (XAI): Toward medical XAI,'' \emph{IEEE Trans. Neural Netw. Learn. Syst.}, vol. 32, no. 11, pp. 4793--4813, 2021.
+
+\bibitem{jing2018report}
+B. Jing, P. Xie, and E. Xing, ``On the automatic generation of medical imaging reports,'' in \emph{Proc. ACL}, 2018, pp. 2577--2586.
+
+\bibitem{wang2018tienet}
+X. Wang, Y. Peng, L. Lu, Z. Lu, and R. M. Summers, ``TieNet: Text-image embedding network for common thorax disease classification and reporting in chest X-rays,'' in \emph{Proc. IEEE CVPR}, 2018.
+
+\bibitem{chen2020memory}
+Z. Chen, Y. Song, T.-H. Chang, and X. Wan, ``Generating radiology reports via memory-driven transformer,'' in \emph{Proc. EMNLP}, 2020, pp. 1439--1449.
+
+\bibitem{jain2021radgraph}
+S. Jain \emph{et al.}, ``RadGraph: Extracting clinical entities and relations from radiology reports,'' in \emph{Proc. NeurIPS Datasets and Benchmarks Track}, 2021.
+
+\bibitem{yu2023radcliq}
+F. Yu \emph{et al.}, ``Evaluating progress in automatic chest X-ray radiology report generation,'' \emph{Patterns}, vol. 4, no. 9, p. 100802, 2023.
+
+\bibitem{smit2020chexbert}
+A. Smit \emph{et al.}, ``Combining automatic labelers and expert annotations for accurate radiology report labeling using BERT,'' in \emph{Proc. EMNLP}, 2020, pp. 1500--1519.
+
+\bibitem{yang2023m2kt}
+S. Yang \emph{et al.}, ``Radiology report generation with a learned knowledge base and multi-modal alignment,'' \emph{Medical Image Analysis}, vol. 86, p. 102798, 2023.
+
+\bibitem{burgos2020fetal}
+X. P. Burgos-Artizzu \emph{et al.}, ``Evaluation of deep convolutional neural networks for automatic classification of common maternal fetal ultrasound planes,'' \emph{Scientific Reports}, vol. 10, p. 10200, 2020.
+
+\bibitem{zhang2021quality}
+B. Zhang, H. Liu, H. Luo, and K. Li, ``Automatic quality assessment for 2D fetal sonographic standard plane based on multitask learning,'' \emph{Medicine}, vol. 100, no. 4, p. e24427, 2021.
+
+\bibitem{plotka2022fuvai}
+S. P{\l}otka \emph{et al.}, ``Deep learning fetal ultrasound video model match human observers in biometric measurements,'' \emph{Physics in Medicine \& Biology}, vol. 67, no. 4, 2022.
+
+\bibitem{slimani2023biometry}
+S. Slimani \emph{et al.}, ``Fetal biometry and amniotic fluid volume assessment end-to-end automation using deep learning,'' \emph{Nature Communications}, vol. 14, 2023.
+
+\bibitem{krishna2023stacked}
+T. B. Krishna and P. Kokil, ``Standard fetal ultrasound plane classification based on stacked ensemble of deep learning models,'' \emph{Expert Systems with Applications}, vol. 238, p. 122153, 2024.
+
+\bibitem{rauf2024planes}
+F. Rauf \emph{et al.}, ``Artificial intelligence assisted common maternal fetal planes prediction from ultrasound images based on information fusion of customized convolutional neural networks,'' \emph{Frontiers in Medicine}, vol. 11, 2024.
+
+\bibitem{lpc2024sononet}
+``LPC-SonoNet: A lightweight network based on SonoNet and light pyramid convolution for fetal ultrasound standard plane detection,'' \emph{Sensors}, vol. 24, no. 23, p. 7510, 2024.
+
+\bibitem{tian2025diffusion}
+``Enhancing fetal plane classification accuracy with data augmentation using diffusion models,'' \emph{IET Image Processing}, 2025.
+
+\bibitem{fiorentino2023review}
+M. C. Fiorentino, F. P. Villani, M. Di Cosmo, E. Frontoni, and S. Moccia, ``A review on deep-learning algorithms for fetal ultrasound-image analysis,'' \emph{Medical Image Analysis}, vol. 83, p. 102629, 2023.
+
+\bibitem{bouachba2025fetal}
+A. Bouachba \emph{et al.}, ``Artificial intelligence, radiomics and fetal ultrasound: Review of literature and future perspectives,'' \emph{Ultrasound in Obstetrics \& Gynecology}, vol. 65, no. 3, pp. 281--291, 2025.
+
+\bibitem{zhang2026quality}
+J. Zhang \emph{et al.}, ``Artificial intelligence-assisted quality assessment of mid-trimester ultrasound examinations using large vision-language models,'' \emph{BMC Pregnancy and Childbirth}, vol. 26, p. 614, 2026.
+
+\bibitem{radford2021clip}
+A. Radford \emph{et al.}, ``Learning transferable visual models from natural language supervision,'' in \emph{Proc. ICML}, 2021, pp. 8748--8763.
+
+\bibitem{huang2021gloria}
+S.-C. Huang, L. Shen, M. P. Lungren, and S. Yeung, ``GLoRIA: A multimodal global-local representation learning framework for label-efficient medical image recognition,'' in \emph{Proc. IEEE/CVF ICCV}, 2021, pp. 3942--3951.
+
+\bibitem{wang2022medclip}
+Z. Wang, Z. Wu, D. Agarwal, and J. Sun, ``MedCLIP: Contrastive learning from unpaired medical images and text,'' in \emph{Proc. EMNLP}, 2022, pp. 3876--3887.
+
+\bibitem{li2023llavamed}
+C. Li \emph{et al.}, ``LLaVA-Med: Training a large language-and-vision assistant for biomedicine in one day,'' arXiv:2306.00890, 2023.
+
+\bibitem{moor2023medflamingo}
+M. Moor \emph{et al.}, ``Med-Flamingo: A multimodal medical few-shot learner,'' in \emph{Proc. Machine Learning for Health Symposium}, PMLR, vol. 225, pp. 353--367, 2023.
+
+\bibitem{zhang2023biomedgpt}
+K. Zhang \emph{et al.}, ``BiomedGPT: A generalist vision-language foundation model for diverse biomedical tasks,'' arXiv:2305.17100, 2023.
+
+\bibitem{li2023blip2}
+J. Li, D. Li, S. Savarese, and S. Hoi, ``BLIP-2: Bootstrapping language-image pre-training with frozen image encoders and large language models,'' in \emph{Proc. ICML}, PMLR, vol. 202, pp. 19730--19742, 2023.
+
+\bibitem{hyland2023maira}
+S. L. Hyland \emph{et al.}, ``MAIRA-1: A specialised large multimodal model for radiology report generation,'' arXiv:2311.13668, 2023.
+
+\bibitem{kapadnis2024serpent}
+M. Kapadnis \emph{et al.}, ``SERPENT-VLM: Self-refining radiology report generation using vision language models,'' in \emph{Proc. Clinical Natural Language Processing Workshop}, 2024, pp. 283--291.
+
+\bibitem{goswami2025medivlm}
+D. Goswami, R. Subedi, and S. Chakraborty, ``MediVLM: A vision language model for radiology report generation from medical images,'' in \emph{Findings of EMNLP}, 2025, pp. 10287--10304.
+
+\bibitem{li2025context}
+H. Li, H. Wang, X. Sun, H. He, and J. Feng, ``Context-enhanced framework for medical image report generation using multimodal contexts,'' \emph{Knowledge-Based Systems}, vol. 310, p. 112913, 2025.
+
+\bibitem{arisoy2025medvag}
+M. V. Ar{\i}soy, A. Ar{\i}soy, and {\.I}. Uysal, ``A vision attention driven language framework for medical report generation,'' \emph{Scientific Reports}, vol. 15, p. 10704, 2025.
+
+\bibitem{li2024federated}
+``Medical report generation based on multimodal federated learning,'' \emph{Computerized Medical Imaging and Graphics}, vol. 113, p. 102342, 2024.
+
+\bibitem{zhang2024dualstream}
+Z. Zhang and A. Jiang, ``Interactive dual-stream contrastive learning for radiology report generation,'' \emph{Journal of Biomedical Informatics}, vol. 157, p. 104718, 2024.
+
+\bibitem{zhou2024lmrgg}
+Z. Zhou, M. Shi, M. Wei, O. Alabi, Z. Yue, and T. Vercauteren, ``Large model driven radiology report generation with clinical quality reinforcement learning,'' arXiv:2403.06728, 2024.
+
+\bibitem{han2025dffg}
+P. Han, X. Li, S. Jing, and J. Wei, ``Dynamic feature fusion guiding and multimodal large language model refining for medical image report generation,'' \emph{Expert Systems with Applications}, 2025.
+
+\bibitem{wang2025uncertainty}
+C. Wang, W. Zhou, S. Ghosh, K. Batmanghelich, and W. Li, ``Semantic consistency-based uncertainty quantification for factuality in radiology report generation,'' in \emph{Findings of NAACL}, 2025, pp. 1739--1754.
+
+\bibitem{xai2026review}
+A. Aravindkumar, M. Ramadoss, S. A. F. Ahmed, V. Sampath, and K. Lakshminarayanan, ``Explainable AI in healthcare: A systematic review of XAI use cases in imaging, diagnostics, and rehabilitation,'' \emph{Front. Artif. Intell.}, vol. 9, art. 1749527, 2026.
+
+\bibitem{fiorentino2025bias}
+M. C. Fiorentino, S. Moccia, M. Di Cosmo, E. Frontoni, B. Giovanola, and S. Tiribelli, ``Uncovering ethical biases in publicly available fetal ultrasound datasets,'' \emph{npj Digit. Med.}, vol. 8, art. 355, 2025.
+
+\bibitem{collins2024tripod}
+G. S. Collins \emph{et al.}, ``TRIPOD+AI statement: Updated guidance for reporting clinical prediction models that use regression or machine learning methods,'' \emph{BMJ}, vol. 385, p. e078378, 2024.
+
+\end{thebibliography}
+
+\end{document}
