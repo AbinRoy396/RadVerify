@@ -3,11 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stitch Demo | Frontend Only</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;400;500;600;700;800;900&family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@300..700" rel="stylesheet" />
+  <title>RAVEN AI | RadVerify Research</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -16,7 +12,7 @@
       <div class="sidebar__top">
         <div class="brand">
           <div class="brand__mark" aria-hidden="true">
-            <span class="material-symbols-outlined">clinical_notes</span>
+            <span class="material-symbols-outlined">✚</span>
           </div>
           <div class="brand__text">
             <div class="brand__name">RAVEN AI</div>
@@ -29,15 +25,15 @@
 
       <div class="sidebar__bottom">
         <div class="status-card">
-          <div class="status-card__label">DEMO MODE</div>
-          <div class="status-card__value">Offline · Mock data</div>
+          <div class="status-card__label">LOCAL RESEARCH</div>
+          <div id="backendStatus" class="status-card__value">Checking local API</div>
         </div>
 
-        <button id="openSignIn" class="user" type="button">
+        <button id="openSignIn" class="user" type="button" aria-label="Connect to local API">
           <div class="user__avatar" aria-hidden="true">RV</div>
           <div class="user__meta">
             <div id="userName" class="user__name">RAVEN Operator</div>
-            <div id="userRole" class="user__role">Clinical Reviewer</div>
+            <div id="userRole" class="user__role">Connect to Local API</div>
           </div>
         </button>
       </div>
@@ -47,7 +43,7 @@
       <header class="topbar">
         <div class="topbar__left">
           <button id="sidebarToggle" class="icon-btn hamburger" type="button" aria-label="Open navigation">
-            <span class="material-symbols-outlined" aria-hidden="true">menu</span>
+            <span class="material-symbols-outlined" aria-hidden="true">☰</span>
           </button>
           <div class="topbar__title">
             <div id="pageTitle" class="topbar__h">Upload Portal</div>
@@ -57,7 +53,7 @@
         <div class="topbar__actions">
           <div id="statusPill" class="pill" hidden></div>
           <button id="newAnalysisBtn" class="btn btn--primary" type="button">
-            <span class="material-symbols-outlined" aria-hidden="true">add</span>
+            <span class="material-symbols-outlined" aria-hidden="true">+</span>
             New Analysis
           </button>
         </div>
@@ -74,7 +70,7 @@
       <div class="modal__header">
         <div id="modalTitle" class="modal__title"></div>
         <button id="modalClose" class="icon-btn" type="button" aria-label="Close">
-          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          <span class="material-symbols-outlined" aria-hidden="true">×</span>
         </button>
       </div>
       <div id="modalBody" class="modal__body"></div>

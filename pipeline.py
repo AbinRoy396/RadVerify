@@ -4,6 +4,7 @@ Orchestrates the complete verification workflow.
 """
 
 from functools import lru_cache
+from time import perf_counter
 from typing import Dict, Any
 import yaml
 
@@ -76,7 +77,8 @@ class RadVerifyPipeline:
             return {}
     
     def process(self, image_file, doctor_report_text: str, 
-                enhance_image: bool = True) -> Dict[str, Any]:
+                enhance_image: bool = True, *, research_mode=False,
+                plane_reviewed=False, consent_explanation=False, research_device="auto") -> Dict[str, Any]:
         """
         Complete verification pipeline.
         
@@ -121,17 +123,33 @@ class RadVerifyPipeline:
             
             # Stage 3: Image preprocessing
             results['stage'] = 'image_preprocessing'
-            # Use enhanced image if available, otherwise original
-            image_to_process = enhanced_image if enhanced_image is not None else image_array
+            # Keep generated enhancement out of verification evidence.
             processed_image, preprocessing_metadata = self.image_processor.preprocess(
-                image_to_process,
+                image_array,
                 grayscale=False,
                 denoise=True
             )
             
+            scan_metadata = input_results.get("image_metadata") or {}
+            research = {}
+            if research_mode:
+                from modules.research_inference import classify, head_circumference
+                for key, run in (
+                        ("classification", lambda: classify(image_array, research_device, heatmap=True)),
+                        ("hc", lambda: head_circumference(image_array, scan_metadata.get("pixel_spacing_mm_xy"),
+                                                         plane_reviewed=plane_reviewed))):
+                    try:
+                        research[key] = run()
+                    except (ImportError, ValueError, OSError, RuntimeError):
+                        research[key] = {"status": "unavailable", "reason": "checkpoint_or_runtime_unavailable"}
+                research["ood"] = {"status":"unavailable",
+                    "reason":"no_compatible_validated_gate_for_selected_classifier"}
             # Stage 4: AI analysis
             results['stage'] = 'ai_analysis'
-            ai_findings = self.ai_analyzer.analyze(processed_image)
+            ai_findings = self.ai_analyzer.analyze(
+                processed_image, original_image=image_array,
+                pixel_to_mm=(input_results['image_metadata'] or {}).get('pixel_spacing_mm_xy'),
+            )
             
             # Stage 5: AI report generation
             results['stage'] = 'ai_report_generation'
@@ -140,7 +158,9 @@ class RadVerifyPipeline:
             
             # Stage 6: NLP parsing of doctor's report
             results['stage'] = 'nlp_parsing'
+            parsing_start = perf_counter()
             doctor_findings = self.nlp_parser.parse_report(report_text)
+            parsing_ms = (perf_counter() - parsing_start) * 1000
             doctor_summary = self.nlp_parser.summarize_findings(doctor_findings)
             
             # Stage 7: Verification and comparison
@@ -164,7 +184,7 @@ class RadVerifyPipeline:
             
             # Stage 8.5: LLM Narrative Synthesis
             results['stage'] = 'narrative_synthesis'
-            medical_narrative = self.report_synthesizer.synthesize(ai_findings)
+            medical_narrative = self.report_synthesizer.synthesize(ai_findings, consent=consent_explanation)
 
             # Stage 9: Final results formatting
             results['stage'] = 'results_formatting'
@@ -178,8 +198,20 @@ class RadVerifyPipeline:
             # Compile complete results
             results.update({
                 'success': True,
+                'research_use_notice': 'Research use only. Clinical validation is required.',
                 'stage': 'completed',
                 'enhanced_image': enhanced_image,
+                'research': research,
+                'scan_info': {key: scan_metadata[key] for key in ('format','size','pixel_spacing_mm_xy') if key in scan_metadata},
+                'stage_evidence': {
+                    'validation': {'status': 'passed'},
+                    'quality': {'status': 'assessed', 'value': ai_findings.get('overall_quality')},
+                    'plane_suitability': {'status': 'unavailable', 'reason': 'validated_assessor_unavailable'},
+                    'calibration': {'status': 'available' if scan_metadata.get('pixel_spacing_mm_xy') else 'unavailable'},
+                    'landmarks': {'status': 'unavailable', 'reason': 'unvalidated_models'},
+                    'report_parsing': {'status': 'completed', 'latency_ms': parsing_ms},
+                    'verification': {'status': 'completed'},
+                },
                 'enhancement_metadata': enhancement_metadata,
                 'preprocessing_metadata': preprocessing_metadata,
                 'ai_findings': ai_findings,

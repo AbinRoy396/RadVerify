@@ -1,191 +1,56 @@
-# RadVerify - AI-Based Radiology Report Verification System
+# RadVerify 2.0.1
 
-An AI-powered system for verifying pregnancy ultrasound reports by comparing AI-generated findings with radiologist reports to detect mismatches, omissions, and inconsistencies.
+RadVerify is a local research application for fetal ultrasound plane classification, experimental image measurements and structured report evidence checks. The original RAVEN AI dashboard shares a loopback origin with FastAPI. Streamlit and CUDA classification are optional.
 
-## 🎯 Overview
+The selected Phase 3 EfficientNetV2-S achieved 91.29% historical six-class classification accuracy on 2,307 images and 86.76% on a previously evaluated 589-image three-class cohort. The frozen application comparison is recorded in [the consistency report](docs/release/CPU_CUDA_CONSISTENCY_REPORT.md). Clinical performance on adjudicated paired scans and reports is unknown.
 
-RadVerify is a **verification and quality assurance tool** designed to:
-- Be a "Second Pair of Eyes" for radiologists
-- Generate comprehensive AI-based pregnancy ultrasound reports
-- Parse and analyze doctor's written reports
-- Compare findings to identify discrepancies
-- Provide detailed comparison reports with recommendations
+![RAVEN AI dashboard before any case upload](docs/release/assets/raven-dashboard.png)
 
-**⚠️ IMPORTANT**: This is NOT a diagnostic tool. It assists in quality assurance and does not replace medical professionals.
+The source release excludes checkpoints, images, raw predictions and local case records. The dashboard can start without models and reports research inference as unavailable. Obtain authorized model files and verify them using the registry before using inference.
 
-## 🌟 Key Features
+## Local workflow
 
-### 🧠 Advanced AI Core
-- **Fetal Structure Detection**: Fine-tuned **EfficientNet-B0** model trained across **6 anatomical modules** on ~3,000 fetal ultrasound images.
-- **Semantic Segmentation**: Pixel-level masking for Head, Abdomen, and Femur.
-- **Biometry Measurement**: Computer Vision algorithms for BPD, HC, AC, and FL measurements.
-- **Visual Explainability**: Color-coded overlays showing exactly what the AI detected.
+1. Follow the [Windows setup and startup commands](docs/release/STARTUP_COMMANDS.md).
+2. Open the original RAVEN AI dashboard at http://127.0.0.1:8000/ and enter the local operator key. Streamlit on port 8501 is optional.
+3. Upload a de-identified image and report. Review the evidence states and download a PDF or JSON.
+4. Use the [public-frame demonstration](docs/release/DEMO_PORTFOLIO.md) to see an experimental HC result alongside an independently determined verification status.
 
-### 📝 Intelligent Reporting
-- **LLM Narrative Synthesis**: Generates natural language medical reports using **Google Gemini** (or smart template fallback).
-- **Auto-Calibration**: Automatically detects scale bars to calculate pixel-to-mm ratio.
-- **DICOM Support**: Native support for medical imaging files (`.dcm`) with proper windowing.
+Experimentally produced HC, FL, BPD and AC do not supply verification evidence. Phase 4 improved near-OOD rejection while reducing historical and external classification accuracy. A Phase 3 OOD detector was previously evaluated with a different 224-pixel model/feature protocol and is not compatible with the selected 256-pixel checkpoint; the active application therefore discloses OOD gating as unavailable.
 
-### 🛡️ Clinical Workflow
-- **Case History Database**: SQLite-based storage for all verification cases.
-- **Discrepancy Detection**: Flags mismatches between AI findings and doctor's report.
-- **Interactive Dashboard**: Streamlit-based UI for real-time analysis and review.
-
-## 🏗️ System Architecture
+## Architecture
 
 ```mermaid
-graph TD
-    A[Input: Scan + Report] --> B[Image Enhancement (ESRGAN)]
-    B --> C{AI Core}
-    C -->|Classification| D[EfficientNet-B0]
-    C -->|Segmentation| E[U-Net / CV Masks]
-    C -->|Measurement| F[Biometry Algorithms]
-    
-    A --> G[NLP Parser (spaCy)]
-    
-    D & E & F --> H[AI Findings JSON]
-    H --> I[LLM Report Synthesizer]
-    
-    G & H --> J[Verification Engine]
-    J --> K[Comparison Report]
-    K --> L[Streamlit Dashboard]
-    L --> M[SQLite Database]
+flowchart TD
+    node0["Research operator"]
+    node1["Original RAVEN dashboard"]
+    node2["Authenticated loopback API"]
+    node3["Analysis pipeline"]
+    node4["Strict comparison"]
+    node5["Optional research inference"]
+    node6["Local exports"]
+    node0 --> node1
+    node1 --> node2
+    node2 --> node3
+    node3 --> node4
+    node3 --> node5
+    node3 --> node6
 ```
 
-## 📦 Installation
+Windows setup uses Python 3.12 x64. CPU inference is supported. The CUDA profile uses the PyTorch CUDA 12.8 wheel and a compatible NVIDIA driver. The tested GPU was an RTX 4050. See the [installation and launch guide](docs/release/STARTUP_COMMANDS.md) for commands, model restoration, demo setup and tests.
 
-### Prerequisites
-- Python 3.10 - 3.12 (TensorFlow compatibility)
-- pip package manager
+## Repository guide
 
-### Setup
+- [Model registry](config/model_registry.json) records checkpoint paths, SHA-256 digests, provenance and eligibility.
+- [Reproduction and dataset cards](docs/release/REPRODUCIBILITY.md) index the manifests and frozen experiment outputs.
+- [Technical report](docs/release/TECHNICAL_REPORT.md) describes the architecture, evaluations and limitations.
+- [Manuscript draft](docs/release/MANUSCRIPT.md) and [publication preparation](docs/release/PUBLICATION.md) describe the research and outstanding declarations.
+- [Security policy](SECURITY.md) describes local use and reporting.
+- [Model restoration](docs/release/MODEL_RESTORATION_REPORT.md) covers checkpoint verification and distribution limits.
 
-1. **Clone the repository**:
-```bash
-git clone https://github.com/AbinRoy396/RadVerify.git
-cd RadVerify
-```
+This repository is intended for research use on authorized, de-identified inputs. Checkpoints, source images and local results require separate authorized access.
 
-2. **Create virtual environment** (Recommended for TensorFlow):
-```bash
-python -m venv .venv_ml
-source .venv_ml/bin/activate  # On Windows: .venv_ml\Scripts\activate
-```
+## Verification and security
 
-3. **Install core dependencies**:
-```bash
-.\.venv_ml\Scripts\python.exe -m pip install -r requirements.txt
-```
+See [release clearance](docs/release/FINAL_CLEARANCE_REPORT.md), [benchmark results](docs/release/FINAL_BENCHMARK_REPORT.md), [dependency findings](docs/release/DEPENDENCY_SECURITY_REPORT.md), and [provenance and citations](docs/release/LICENSE_AND_PROVENANCE_AUDIT.md). The original layout is served from the same loopback origin as FastAPI. [Architecture source](docs/release/diagrams/architecture.mmd).
 
-4. **Install optional ML dependencies** (recommended for full capability):
-```bash
-.\.venv_ml\Scripts\python.exe -m pip install -r requirements-ml.txt
-```
-
-5. **Download NLP models**:
-```bash
-.\.venv_ml\Scripts\python.exe -m pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl
-.\.venv_ml\Scripts\python.exe -m nltk.downloader punkt stopwords
-```
-
-### Optional: Real-ESRGAN Enhancement
-
-If you want AI super-resolution (instead of OpenCV fallback), install the ML extras:
-```bash
-.\.venv_ml\Scripts\python.exe -m pip install -r requirements-ml.txt
-```
-This may take a while because it can pull large dependencies (e.g., PyTorch).
-
-## 🚀 Usage
-
-### Run the Dashboard
-
-```bash
-# Start the Dashboard
-streamlit run app.py
-
-# Start the API Server
-uvicorn api_server:app --reload
-```
-
-## 🐳 Docker Deployment
-
-The entire system (Dashboard + API) can be deployed using Docker:
-
-```bash
-# Build and start all services
-docker-compose up --build
-```
-- **Dashboard**: http://localhost:8501
-- **API Server**: http://localhost:8000
-
-## 📡 REST API Usage
-
-RadVerify provides a professional REST API for integration.
-
-**Auth Header**: `X-API-Key: radverify_secret_key`
-
-### 1. Verify Report
-`POST /verify`
-- **scan**: Image file (multipart/form-data). Supported: `.jpg`, `.jpeg`, `.png`, `.bmp`, `.tiff`, `.dcm`
-- **report**: Findings text (string)
-- **enhance**: Boolean (optional, default true). If `true`, runs enhancement (slower, may improve quality).
-
-```bash
-curl -X POST "http://localhost:8000/verify" \
-     -H "X-API-Key: radverify_secret_key" \
-     -F "scan=@ultrasound.jpg" \
-     -F "report=BPD 47mm, HC 175mm"
-```
-
-### 2. View History
-`GET /history?limit=10`
-```bash
-curl -H "X-API-Key: radverify_secret_key" "http://localhost:8000/history"
-```
-
-### 3. Get Case Details
-`GET /case/{id}`
-```bash
-curl -H "X-API-Key: radverify_secret_key" "http://localhost:8000/case/1"
-```
-
-## 🔬 Technical Details
-
-### AI Models & Training
-- **Backbone**: EfficientNet-B0 (Pre-trained on ImageNet, Fine-tuned on Fetal Ultrasound Data)
-- **Dataset**: Kaggle Ultrasound Fetus Dataset (~3,000 images across 6 structure classes)
-- **Trained Modules** (6 classes):
-  - `biometry_abdomen` — AC measurement region
-  - `biometry_femur` — FL measurement region
-  - `brain_cerebellum` — Cerebellum structure
-  - `brain_skull` — BPD / HC measurement region
-  - `brain_ventricles` — Ventricular anatomy
-  - `heart_four_chamber_view` — Cardiac 4-chamber plane
-- **Training**: 20 Epochs, Adam Optimizer, Categorical Crossentropy
-
-### Measurement Tolerances
-- BPD: ±2.0 mm
-- HC: ±5.0 mm
-- AC: ±5.0 mm
-- FL: ±2.0 mm
-
-## 🔮 Roadmap
-- [x] **Phase 7**: Production Deployment (Docker, REST API Ready)
-- [x] **Phase 8a**: 6-Module Structure Classifier Trained (biometry + brain + cardiac)
-- [ ] **Phase 8b**: Clinical Validation (Large-scale datasets)
-- [ ] **Phase 9**: Advanced Analytics (Longitudinal Trends)
-
-## ⚖️ Medical Disclaimer
-
-**THIS SOFTWARE IS FOR RESEARCH AND EDUCATIONAL PURPOSES ONLY**
-- Not FDA approved or clinically validated
-- Not a replacement for qualified medical professionals
-- No patient data is stored or transmitted outside the local machine
-
-## 👥 Contributors
-**Abin Roy** - Lead Developer
-
----
-**Version**: 1.3.0 - 6-Module Fetal Structure Classifier  
-**Last Updated**: Feb 2026
+The source code is provided under the [MIT License](LICENSE). Cite the upstream datasets and methods listed in the [reproducibility guide](docs/release/REPRODUCIBILITY.md) when using this research software.

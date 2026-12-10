@@ -84,7 +84,18 @@ def main() -> int:
 
     # Avoid deserialization failures when model was trained with custom losses/metrics.
     model = tf.keras.models.load_model(model_path, compile=False)
-    datagen = ImageDataGenerator(rescale=1.0 / 255.0)
+    
+    # Use same preprocessing as training: ImageNet normalization
+    IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    
+    def preprocess_fn(img):
+        img = tf.image.resize(img, [args.image_size, args.image_size])
+        img = tf.cast(img, tf.float32) / 255.0
+        img = (img - IMAGENET_MEAN) / IMAGENET_STD
+        return img
+    
+    datagen = ImageDataGenerator(preprocessing_function=preprocess_fn)
     generator = datagen.flow_from_directory(
         str(dataset_split),
         target_size=(args.image_size, args.image_size),

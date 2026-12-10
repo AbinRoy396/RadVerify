@@ -55,6 +55,8 @@ class InputHandler:
                     import pydicom
 
                     dicom = pydicom.dcmread(image_file)
+                    if int(dicom.get("NumberOfFrames", 1)) != 1:
+                        return False, "Select a single DICOM frame before upload"
                     image = dicom.pixel_array
                     if image is None or image.size == 0:
                         return False, "Invalid DICOM file: empty pixel data"
@@ -108,6 +110,31 @@ class InputHandler:
         
         return True, None
     
+    @staticmethod
+    def _ultrasound_spacing(dicom, shape):
+        # DICOM PS3.3 C.8.5.5. This value applies to the entire original frame.
+        regions = dicom.get("SequenceOfUltrasoundRegions", ())
+        if len(regions) != 1:
+            return None
+        region = regions[0]
+        height, width = shape[:2]
+        if (
+            region.get("RegionSpatialFormat") != 1
+            or region.get("RegionDataType") != 1
+            or region.get("PhysicalUnitsXDirection") != 3
+            or region.get("PhysicalUnitsYDirection") != 3
+            or region.get("RegionLocationMinX0") != 0
+            or region.get("RegionLocationMinY0") != 0
+            or region.get("RegionLocationMaxX1") != width - 1
+            or region.get("RegionLocationMaxY1") != height - 1
+        ):
+            return None
+        try:
+            spacing = 10 * np.abs(np.array([region.PhysicalDeltaX, region.PhysicalDeltaY], dtype=float))
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return tuple(map(float, spacing)) if np.isfinite(spacing).all() and (spacing > 0).all() else None
+
     def load_image(self, image_file) -> Tuple[Optional[np.ndarray], Optional[Dict[str, Any]]]:
         """
         Load image file into memory.
@@ -137,6 +164,8 @@ class InputHandler:
                     raise RuntimeError(f"pydicom is required for DICOM files: {e}")
 
                 dicom = pydicom.dcmread(image_file)
+                if int(dicom.get("NumberOfFrames", 1)) != 1:
+                    raise ValueError("Select a single DICOM frame before upload")
                 image = dicom.pixel_array
                 image = apply_voi_lut(image, dicom)
 
@@ -173,6 +202,8 @@ class InputHandler:
                 'channels': img_array.shape[2] if img_array.ndim == 3 else 1
             }
             
+            if file_ext == '.dcm':
+                metadata['pixel_spacing_mm_xy'] = self._ultrasound_spacing(dicom, img_array.shape)
             return img_array, metadata
             
         except Exception as e:

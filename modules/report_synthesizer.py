@@ -14,7 +14,7 @@ class ReportSynthesizer:
     def __init__(self, config_path: str = "config/config.yaml"):
         """Initialize synthesizer with optional API keys."""
         self.config = self._load_config(config_path)
-        self.api_key = os.environ.get("GEMINI_API_KEY") or self.config.get("ai_model", {}).get("gemini_api_key")
+        self.api_key = os.environ.get("GEMINI_API_KEY") if os.environ.get("RADVERIFY_ENABLE_GEMINI") == "1" else None
         
     def _load_config(self, config_path: str) -> Dict[str, Any]:
         try:
@@ -23,7 +23,7 @@ class ReportSynthesizer:
         except Exception:
             return {}
 
-    def synthesize(self, ai_findings: Dict[str, Any]) -> str:
+    def synthesize(self, ai_findings: Dict[str, Any], *, consent=False) -> str:
         """
         Generate a textual narrative report.
         
@@ -33,8 +33,10 @@ class ReportSynthesizer:
         Returns:
             String containing the medical narrative
         """
-        if self.api_key:
-            return self._synthesize_llm(ai_findings)
+        if self.api_key and consent:
+            summary = {"biometry": {key: {"value": value.get("value"), "unit": value.get("unit")}
+                                      for key,value in ai_findings.get("biometry",{}).items()}}
+            return self._synthesize_llm(summary)
         else:
             return self._synthesize_template(ai_findings)
 
@@ -46,7 +48,7 @@ class ReportSynthesizer:
             model = genai.GenerativeModel('gemini-pro')
             
             prompt = f"""
-            As a radiologist, write a concise professional medical narrative for a fetal ultrasound based on these findings:
+            Summarize these research outputs. Preserve uncertainty. Do not infer diagnoses, normal anatomy, viability, or measurements.
             {ai_findings}
             
             Focus on:
@@ -59,41 +61,21 @@ class ReportSynthesizer:
             
             response = model.generate_content(prompt)
             return response.text
-        except Exception as e:
-            print(f"LLM Synthesis failed: {e}, falling back to templates.")
+        except Exception:
             return self._synthesize_template(ai_findings)
 
     def _synthesize_template(self, ai_findings: Dict[str, Any]) -> str:
         """Generate report using intelligent templates."""
-        ga = ai_findings.get('gestational_age_estimate', {})
-        biometry = ai_findings.get('biometry', {})
-        quality = ai_findings.get('overall_quality', 'fair')
-        
-        report = []
-        report.append("# FETAL ULTRASOUND NARRATIVE (AI GENERATED)")
-        report.append(f"Examination quality is {quality}.")
-        
-        # Biometry section
-        report.append("\n## FINDINGS")
-        biomet_str = ", ".join([f"{k}: {v['value']}{v['unit']}" for k, v in biometry.items()])
-        report.append(f"Fetal biometry is consistent with {ga.get('weeks')} weeks {ga.get('days')} days. {biomet_str}.")
-        
-        # Anatomy section
-        report.append("\n## ANATOMY")
-        detected = []
-        for cat, structs in ai_findings.get('structures_detected', {}).items():
-            for s, data in structs.items():
-                if data.get('present'):
-                    detected.append(s.replace('_', ' '))
-        
-        if detected:
-            report.append(f"Visualized structures: {', '.join(detected)}. Appearance is unremarkable within diagnostic limits.")
-        else:
-            report.append("Detailed anatomical survey limited by acoustic shadowing or fetal position.")
-
-        # Conclusion
-        report.append("\n## IMPRESSION")
-        report.append("1. Single live intrauterine gestation.")
-        report.append(f"2. Estimated gestational age {ga.get('total_weeks')} weeks based on AI biometry.")
-        
+        report = ["# Fetal ultrasound research summary", "Research use only. Clinical validation is required."]
+        for name, result in ai_findings.get("biometry", {}).items():
+            value = result.get("value")
+            text = "Unverifiable" if value is None else f"{value} {result['unit']}"
+            report.append(f"- {name}: {text}")
+        evidence = [
+            name.replace("_", " ")
+            for structures in ai_findings.get("structures_detected", {}).values()
+            for name, data in structures.items() if data.get("present")
+        ]
+        if evidence:
+            report.append("Model plane evidence: " + ", ".join(evidence))
         return "\n".join(report)

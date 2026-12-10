@@ -53,7 +53,7 @@ class ComparisonReport:
             if isinstance(ai_value, (int, float)):
                 ai_str = f"{ai_value} mm"
             else:
-                ai_str = str(ai_value)
+                ai_str = 'Unverifiable'
 
             doctor_value = doctor_data.get('value')
             if doctor_value:

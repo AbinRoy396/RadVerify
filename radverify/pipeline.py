@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
-from typing import List, Tuple
+import io
+import cv2
+import numpy as np
+from typing import List, Tuple, Dict, Any
 
-from .ai_analysis import analyze_image
-from .ai_report import generate_ai_report
-from .comparison import compare_findings
-from .explanation import generate_explanation
-from .input_handler import prepare_inputs
 from .models import VerificationBundle
-from .preprocess import preprocess_image
-from .report_parser import parse_report
 from .telemetry import get_telemetry_client
 from .tracing import TraceRecorder
+from .integrated_pipeline import get_pipeline, IntegratedPipeline
+
+
+def _load_image_from_upload(uploaded_file) -> np.ndarray:
+    """Load image from uploaded file object."""
+    raw_bytes = uploaded_file.getvalue()
+    np_buffer = np.frombuffer(raw_bytes, dtype=np.uint8)
+    image = cv2.imdecode(np_buffer, cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Failed to decode image. Ensure the file is a valid JPG or PNG scan.")
+    return image
 
 
 def run_verification(uploaded_image, report_text: str) -> Tuple[VerificationBundle, List[str]]:
-    """Runs the complete pipeline and returns a structured bundle plus notes."""
+    """Runs the complete integrated pipeline and returns a structured bundle plus notes."""
 
     tracer = TraceRecorder()
     telemetry = get_telemetry_client()
@@ -26,38 +33,22 @@ def run_verification(uploaded_image, report_text: str) -> Tuple[VerificationBund
     telemetry.record_event("verification_start", context)
 
     try:
-        payload, input_notes = prepare_inputs(uploaded_image, report_text)
-        tracer.extend("Input", input_notes)
+        # Load image
+        image = _load_image_from_upload(uploaded_image)
+        tracer.add("Input", f"Image loaded: {image.shape}")
 
-        preprocessed, preprocess_notes = preprocess_image(payload)
-        tracer.extend("Preprocess", preprocess_notes)
+        # Run integrated pipeline
+        pipeline = get_pipeline()
+        result = pipeline.run(image, report_text)
+        
+        tracer.add("Pipeline", f"Completed in {result['timing']['total_ms']:.1f}ms")
+        tracer.add("Classification", f"Top: {result['classification']['top_class']} ({result['classification']['top_confidence']:.2%})")
+        tracer.add("Biometry", f"BPD={result['biometry'].get('BPD',{}).get('value')}, HC={result['biometry'].get('HC',{}).get('value')}, AC={result['biometry'].get('AC',{}).get('value')}, FL={result['biometry'].get('FL',{}).get('value')}")
+        tracer.add("Verification", f"CRS={result['verification']['crs']['crs']}, Decision={result['verification']['crs']['decision']}, Agreement={result['verification']['agreement_rate']:.2%}")
 
-        ai_finding, ai_notes = analyze_image(preprocessed)
-        tracer.extend("AI", ai_notes)
-
-        ai_report_snippet = generate_ai_report(ai_finding)
-        tracer.add("AI", "Report snippet generated from finding.")
-
-        report_findings, report_notes = parse_report(payload.cleaned_report, feature_name=ai_finding.feature_name)
-        tracer.extend("Report", report_notes)
-
-        comparison, comparison_notes = compare_findings(ai_finding, report_findings)
-        tracer.extend("Comparison", comparison_notes)
-
-        explanation = generate_explanation(ai_finding, report_findings, comparison, ai_report_snippet)
-        tracer.add("Explanation", "Explanation synthesized for frontend display.")
-
+        # Convert to VerificationBundle for frontend compatibility
+        bundle = pipeline.to_verification_bundle(result)
         processing_notes = tracer.as_strings()
-
-        bundle = VerificationBundle(
-            preprocessed_image=preprocessed,
-            ai_finding=ai_finding,
-            report_findings=report_findings,
-            comparison=comparison,
-            ai_report_snippet=ai_report_snippet,
-            explanation=explanation,
-            processing_notes=processing_notes,
-        )
 
     except Exception as exc:
         telemetry.record_event(
@@ -68,6 +59,12 @@ def run_verification(uploaded_image, report_text: str) -> Tuple[VerificationBund
     else:
         telemetry.record_event(
             "verification_success",
-            {**context, "status": bundle.comparison.status},
+            {**context, "status": bundle.comparison.status, "crs": result['verification']['crs']['crs']},
         )
         return bundle, processing_notes
+
+
+def run_verification_raw(image: np.ndarray, report_text: str) -> Dict[str, Any]:
+    """Run verification with raw numpy image (for testing/batch processing)."""
+    pipeline = get_pipeline()
+    return pipeline.run(image, report_text)

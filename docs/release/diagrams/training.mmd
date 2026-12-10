@@ -1,0 +1,12 @@
+flowchart TD
+    node0["Source data and metadata"]
+    node1["Manifest and grouped split"]
+    node2["Train development models"]
+    node3["Select checkpoint"]
+    node4["Freeze configuration"]
+    node5["Historical and external evaluation"]
+    node0 --> node1
+    node1 --> node2
+    node2 --> node3
+    node3 --> node4
+    node4 --> node5

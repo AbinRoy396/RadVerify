@@ -1,0 +1,14 @@
+flowchart TD
+    node0["Validate input"]
+    node1["Queue job"]
+    node2["Decode and enhance"]
+    node3["Parse report"]
+    node4["Evaluate evidence"]
+    node5["Report findings"]
+    node6["Abstain where evidence is insufficient"]
+    node0 --> node1
+    node1 --> node2
+    node2 --> node3
+    node3 --> node4
+    node4 --> node5
+    node4 --> node6

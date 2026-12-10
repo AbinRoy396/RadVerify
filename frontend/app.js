@@ -1,6 +1,16 @@
 ﻿(() => {
-  const API_BASE = "http://localhost:8000";
-  const API_KEY = "radverify_secret_key";
+  const API_BASE = "http://127.0.0.1:8000";
+  const ICONS = {
+    dashboard: "▦", biotech: "⌕", rule_settings: "☷", picture_as_pdf: "▤",
+    history: "↶", help_center: "?", fact_check: "✓", insights: "▤",
+    workspace_premium: "★", emoji_events: "★", analytics: "▥",
+    monitoring: "◉", tune: "≡", receipt_long: "▤", settings: "⚙",
+  };
+  let apiKey;
+  function apiHeaders() {
+    apiKey ??= window.prompt("Enter your local RadVerify API key") || "";
+    return { "X-API-Key": apiKey };
+  }
 
   const state = {
     authenticated: false,
@@ -68,7 +78,7 @@
   }
 
   async function apiGet(path) {
-    const r = await fetch(API_BASE + path, { headers: { "X-API-Key": API_KEY } });
+    const r = await fetch(API_BASE + path, { headers: apiHeaders() });
     if (!r.ok) {
       let msg = "Request failed";
       try { msg = (await r.json()).detail || msg; } catch {}
@@ -82,7 +92,7 @@
     fd.append("scan", state.file);
     fd.append("report", state.reportText);
     fd.append("enhance", "true");
-    const r = await fetch(API_BASE + "/verify", { method: "POST", headers: { "X-API-Key": API_KEY }, body: fd });
+    const r = await fetch(API_BASE + "/verify", { method: "POST", headers: apiHeaders(), body: fd });
     if (!r.ok) {
       let msg = "Verification failed";
       try { msg = (await r.json()).detail || msg; } catch {}
@@ -158,7 +168,7 @@
   function renderNav() {
     $("navMenu").innerHTML = navForRole().map(([key, label, icon], idx) => `
       <button id="nav-${key}" class="flex items-center gap-3 px-3 py-2.5 rounded-lg ${idx === 0 ? "bg-primary/10 text-primary" : "text-[#657586] hover:bg-[#f0f2f4]"} transition-colors">
-        <span class="material-symbols-outlined text-[22px]">${icon}</span>
+        <span class="material-symbols-outlined text-[22px]">${ICONS[icon] || "•"}</span>
         <span class="text-sm font-${idx === 0 ? "semibold" : "medium"}">${label}</span>
       </button>`).join("");
 
@@ -221,10 +231,10 @@
     $("page-upload").innerHTML = `
       <div class="max-w-2xl"><h3 class="text-3xl font-black tracking-tight text-[#121417] font-display">Verify New Medical Scans</h3><p class="text-[#657586] mt-2 text-base">Pair medical imagery with human-written reports for high-precision cross-validation.</p></div>
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div class="flex flex-col gap-3"><p class="text-sm font-bold text-[#121417] flex items-center gap-2"><span class="material-symbols-outlined text-primary text-lg">image</span>1. Upload Medical Scans</p>
-          <label for="scanInput" class="dashed-border bg-white min-h-[300px] flex flex-col items-center justify-center p-8 text-center cursor-pointer"><div class="size-16 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-4"><span class="material-symbols-outlined text-3xl">upload_file</span></div><h4 class="text-base font-bold text-[#121417]">Drag & drop files here</h4><p class="text-sm text-[#657586] mt-1 mb-4">Support for DICOM, JPEG, PNG</p><p id="scanName" class="text-xs font-bold text-primary"></p><input id="scanInput" type="file" accept="image/*,.dcm" class="hidden" /></label>
+        <div class="flex flex-col gap-3"><p class="text-sm font-bold text-[#121417] flex items-center gap-2"><span class="material-symbols-outlined text-primary text-lg">▧</span>1. Upload Medical Scans</p>
+          <label for="scanInput" class="dashed-border bg-white min-h-[300px] flex flex-col items-center justify-center p-8 text-center cursor-pointer"><div class="size-16 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-4"><span class="material-symbols-outlined text-3xl">↑</span></div><h4 class="text-base font-bold text-[#121417]">Drag & drop files here</h4><p class="text-sm text-[#657586] mt-1 mb-4">Support for DICOM, JPEG, PNG</p><p id="scanName" class="text-xs font-bold text-primary"></p><input id="scanInput" type="file" accept="image/*,.dcm" class="hidden" /></label>
         </div>
-        <div class="flex flex-col gap-3"><p class="text-sm font-bold text-[#121417] flex items-center gap-2"><span class="material-symbols-outlined text-primary text-lg">subject</span>2. Human-Written Radiology Report</p><textarea id="reportInput" class="w-full min-h-[300px] rounded-xl border border-[#dce0e5] bg-white p-5 text-sm" placeholder="Paste the official radiology report text here..."></textarea></div>
+        <div class="flex flex-col gap-3"><p class="text-sm font-bold text-[#121417] flex items-center gap-2"><span class="material-symbols-outlined text-primary text-lg">▤</span>2. Human-Written Radiology Report</p><textarea id="reportInput" class="w-full min-h-[300px] rounded-xl border border-[#dce0e5] bg-white p-5 text-sm" placeholder="Paste the official radiology report text here..."></textarea></div>
       </div>
       <div class="flex items-center justify-between p-4 bg-primary/5 rounded-xl border border-primary/20"><p class="text-sm font-medium text-[#1f66ad]">Ensure all patient identifiers are redacted if required by local policy.</p><button id="startBtn" class="bg-primary text-white px-8 py-3 rounded-lg text-base font-extrabold disabled:opacity-50" disabled>Start AI Analysis</button></div>
       <p id="uploadMsg" class="text-sm"></p>

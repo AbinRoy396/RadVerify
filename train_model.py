@@ -89,10 +89,14 @@ def make_tf_dataset(directory, class_names, img_size=224, batch_size=32,
     labels_t = tf.constant(labels, dtype=tf.int32)
     n_classes = len(class_names)
 
-    def load_and_preprocess(path, label):
+    IMAGENET_MEAN = tf.constant([0.485, 0.456, 0.406], dtype=tf.float32)
+    IMAGENET_STD = tf.constant([0.229, 0.224, 0.225], dtype=tf.float32)
+
+    def load_and_resize(path, label):
         img = tf.io.read_file(path)
         img = tf.image.decode_image(img, channels=3, expand_animations=False)
-        img = tf.image.resize(img, [img_size, img_size])
+        # Resize to slightly larger for random crop during augmentation
+        img = tf.image.resize(img, [img_size + 32, img_size + 32])
         img = tf.cast(img, tf.float32) / 255.0
         return img, tf.one_hot(label, n_classes)
 
@@ -102,56 +106,55 @@ def make_tf_dataset(directory, class_names, img_size=224, batch_size=32,
             img = tf.image.random_brightness(img, 0.2)
             img = tf.image.random_contrast(img, 0.8, 1.2)
             img = tf.image.random_saturation(img, 0.8, 1.2)
-            img = tf.image.random_crop(
-                tf.image.resize_with_crop_or_pad(img, img_size + 20, img_size + 20),
-                [img_size, img_size, 3]
-            )
+            img = tf.image.random_crop(img, [img_size, img_size, 3])
         else:
-            # Strong policy focused on weak classes only.
             img = tf.image.random_flip_left_right(img)
             img = tf.image.random_brightness(img, 0.14)
             img = tf.image.random_contrast(img, 0.82, 1.18)
             img = tf.image.random_saturation(img, 0.9, 1.1)
-            img = tf.image.random_crop(
-                tf.image.resize_with_crop_or_pad(img, img_size + 16, img_size + 16),
-                [img_size, img_size, 3]
-            )
+            img = tf.image.random_crop(img, [img_size, img_size, 3])
             noise = tf.random.normal(tf.shape(img), mean=0.0, stddev=0.02, dtype=tf.float32)
             img = img + noise
         return tf.clip_by_value(img, 0.0, 1.0)
 
     def _default_augment(img):
-        # Default: conservative augment for fetal ultrasound.
         img = tf.image.random_brightness(img, 0.08)
         img = tf.image.random_contrast(img, 0.9, 1.1)
-        img = tf.image.random_crop(
-            tf.image.resize_with_crop_or_pad(img, img_size + 8, img_size + 8),
-            [img_size, img_size, 3]
-        )
+        img = tf.image.random_crop(img, [img_size, img_size, 3])
         noise = tf.random.normal(tf.shape(img), mean=0.0, stddev=0.01, dtype=tf.float32)
         img = img + noise
         return tf.clip_by_value(img, 0.0, 1.0)
+
+    def _normalize(img):
+        return (img - IMAGENET_MEAN) / IMAGENET_STD
 
     weak_idx_tensor = tf.constant(weak_indices, dtype=tf.int32) if weak_indices else None
 
     def augment_fn(img, label):
         if weak_idx_tensor is None:
-            return _default_augment(img), label
+            img = _default_augment(img)
+        else:
+            label_idx = tf.argmax(label, axis=-1, output_type=tf.int32)
+            is_weak = tf.reduce_any(tf.equal(label_idx, weak_idx_tensor))
+            apply_strong = tf.logical_and(
+                is_weak, tf.less(tf.random.uniform([], 0.0, 1.0), weak_aug_prob)
+            )
+            img = tf.cond(apply_strong, lambda: _strong_augment(img), lambda: _default_augment(img))
+        img = _normalize(img)
+        return img, label
 
-        label_idx = tf.argmax(label, axis=-1, output_type=tf.int32)
-        is_weak = tf.reduce_any(tf.equal(label_idx, weak_idx_tensor))
-        apply_strong = tf.logical_and(
-            is_weak, tf.less(tf.random.uniform([], 0.0, 1.0), weak_aug_prob)
-        )
-        img = tf.cond(apply_strong, lambda: _strong_augment(img), lambda: _default_augment(img))
-        img = tf.clip_by_value(img, 0.0, 1.0)
+    def no_augment_fn(img, label):
+        img = tf.image.resize(img, [img_size, img_size])
+        img = _normalize(img)
         return img, label
 
     ds = tf.data.Dataset.from_tensor_slices((paths_t, labels_t))
     ds = ds.shuffle(len(paths), reshuffle_each_iteration=True)
-    ds = ds.map(load_and_preprocess, num_parallel_calls=tf.data.AUTOTUNE)
+    ds = ds.map(load_and_resize, num_parallel_calls=tf.data.AUTOTUNE)
     if augment:
         ds = ds.map(augment_fn, num_parallel_calls=tf.data.AUTOTUNE)
+    else:
+        ds = ds.map(no_augment_fn, num_parallel_calls=tf.data.AUTOTUNE)
     ds = ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
     return ds, len(paths), n_classes
 
@@ -239,9 +242,7 @@ class FetalUltrasoundTrainer:
 
         per_class = {}
         for i, name in enumerate(class_names):
-            tp = cm[i, i]
-            fp = cm[:, i].sum() - tp
-            fn = cm[i, :].sum() - tp
+            tp = cm[i, i]; fp = cm[:, i].sum() - tp; fn = cm[i, :].sum() - tp
             pr = tp / (tp + fp) if (tp + fp) > 0 else 0.0
             rc = tp / (tp + fn) if (tp + fn) > 0 else 0.0
             f1 = 2 * pr * rc / (pr + rc) if (pr + rc) > 0 else 0.0
@@ -311,7 +312,7 @@ class FetalUltrasoundTrainer:
             out[class_names[i]] = best
         return out
 
-    def train(self, train_ds, val_ds, test_ds, class_names, steps_per_epoch,
+    def train(self, train_ds, val_ds, test_ds, cal_ds, class_names, steps_per_epoch,
               epochs=50, output_dir="models"):
         os.makedirs(output_dir, exist_ok=True)
         head_ep = max(1, int(epochs * 0.35))
@@ -356,8 +357,16 @@ class FetalUltrasoundTrainer:
         print("\nEvaluating on validation set...")
         val_metrics = self._evaluate_ds(val_ds, class_names)
         test_metrics = self._evaluate_ds(test_ds, class_names) if test_ds else None
-        y_val_true, y_val_prob = self._collect_probs(val_ds)
-        calibrated_thresholds = self._calibrate_thresholds(y_val_true, y_val_prob, class_names)
+        
+        # Calibrate thresholds on held-out calibration set (not validation!)
+        if cal_ds is not None:
+            print("Calibrating thresholds on calibration set...")
+            y_cal_true, y_cal_prob = self._collect_probs(cal_ds)
+            calibrated_thresholds = self._calibrate_thresholds(y_cal_true, y_cal_prob, class_names)
+        else:
+            print("Warning: No calibration set provided, using validation set for threshold calibration")
+            y_val_true, y_val_prob = self._collect_probs(val_ds)
+            calibrated_thresholds = self._calibrate_thresholds(y_val_true, y_val_prob, class_names)
 
         metrics_bundle = {
             'validation': val_metrics,
@@ -388,7 +397,7 @@ class FetalUltrasoundTrainer:
 
         with open(os.path.join(output_dir, 'MODEL_CARD.md'), 'w') as f:
             f.write("# RadVerify Model Card\n\n")
-            f.write("- Version: v5 (oversampling + focal loss)\n")
+            f.write(f"- Version: v5 (oversampling + focal loss)\n")
             f.write(f"- Timestamp: {ts}\n")
             f.write(f"- Classes: {class_names}\n")
             f.write(f"- Val Accuracy: {val_metrics['accuracy']*100:.1f}%\n")
@@ -397,10 +406,10 @@ class FetalUltrasoundTrainer:
                 f.write(f"- Test Accuracy: {test_metrics['accuracy']*100:.1f}%\n")
 
         print(f"\n{'='*50}")
-        print("OK: Training complete! (v5)")
+        print(f"OK: Training complete! (v5)")
         print(f"  Val Accuracy: {val_metrics['accuracy']*100:.1f}%")
         print(f"  Val Macro F1: {val_metrics['macro_f1']:.4f}")
-        print("  Per-class F1:")
+        print(f"  Per-class F1:")
         for cls, m in val_metrics['per_class'].items():
             print(f"    {cls}: F1={m['f1']:.3f}  (precision={m['precision']:.2f}, recall={m['recall']:.2f})")
         print(f"{'='*50}\n")
@@ -414,6 +423,7 @@ def main():
     TRAIN_DIR = os.path.join(DATASET_PATH, "train")
     VAL_DIR   = os.path.join(DATASET_PATH, "validation")
     TEST_DIR  = os.path.join(DATASET_PATH, "test")
+    CAL_DIR   = os.path.join(DATASET_PATH, "calibration")
     OUTPUT_DIR = os.getenv("RADVERIFY_OUTPUT_DIR", "models")
 
     EPOCHS      = int(os.getenv("RADVERIFY_EPOCHS",      "50"))
@@ -485,6 +495,16 @@ def main():
             augment=False, oversample=False,
             aug_profile=AUG_PROFILE
         )
+    
+    cal_ds = None
+    if os.path.isdir(CAL_DIR):
+        print("\nBuilding calibration dataset...")
+        cal_ds, _, _ = make_tf_dataset(
+            CAL_DIR, class_names,
+            img_size=224, batch_size=BATCH_SIZE,
+            augment=False, oversample=False,
+            aug_profile=AUG_PROFILE
+        )
 
     steps_per_epoch = (n_train + BATCH_SIZE - 1) // BATCH_SIZE
 
@@ -492,7 +512,7 @@ def main():
     trainer = FetalUltrasoundTrainer()
     trainer.build_model(num_classes=n_classes)
     trainer.train(
-        train_ds, val_ds, test_ds, class_names,
+        train_ds, val_ds, test_ds, cal_ds, class_names,
         steps_per_epoch=steps_per_epoch,
         epochs=EPOCHS,
         output_dir=OUTPUT_DIR,

@@ -1,0 +1,12 @@
+flowchart TD
+    node0["Job ID"]
+    node1["Process-local status and result"]
+    node2["Case ID with retention"]
+    node3["SQLite case metadata and findings"]
+    node4["Local upload and enhanced image"]
+    node5["Model ID"]
+    node6["Registry metadata and checksum"]
+    node0 --> node1
+    node2 --> node3
+    node2 --> node4
+    node5 --> node6

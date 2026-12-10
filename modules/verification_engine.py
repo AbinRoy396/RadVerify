@@ -5,6 +5,8 @@ Core comparison logic between AI findings and doctor's report findings.
 
 from typing import Dict, Any
 
+from .measurement_evidence import assess_measurement
+
 
 class VerificationEngine:
     """Compares AI findings with doctor's report to identify matches and mismatches."""
@@ -41,7 +43,7 @@ class VerificationEngine:
             self.measurement_tolerance = self.MEASUREMENT_TOLERANCE
     
     def compare_measurements(self, ai_measurements: Dict[str, Any], 
-                           doctor_measurements: Dict[str, Any]) -> Dict[str, Any]:
+                           doctor_measurements: Dict[str, Any], *, require_evidence=False) -> Dict[str, Any]:
         """
         Compare biometric measurements between AI and doctor.
         
@@ -64,6 +66,20 @@ class VerificationEngine:
             
             tolerance = self.measurement_tolerance.get(param, 2.0)
             
+            if require_evidence or "evidence" in ai_data:
+                state, reason = assess_measurement(param, ai_data, doctor_data, tolerance)
+                status = {"verified": "match", "discrepancy_detected": "mismatch",
+                          "uncertain": "uncertain", "unverifiable": "not_assessed"}[state]
+                comparisons[param] = {
+                    "status": status, "finding_status": state, "reason": reason,
+                    "ai_value": ai_value, "doctor_value": doctor_value, "tolerance": tolerance,
+                    "evidence_status": "insufficient_image_evidence" if state == "unverifiable" else state,
+                    "measurement_interval_mm": (ai_data.get("evidence") or {}).get("interval_mm"),
+                    "model_version": (ai_data.get("evidence") or {}).get("model_version"),
+                    "severity": "high" if state == "discrepancy_detected" else "low",
+                }
+                continue
+
             if ai_value and doctor_value:
                 # Both have values - check if within tolerance
                 difference = abs(ai_value - doctor_value)
@@ -73,6 +89,7 @@ class VerificationEngine:
                     'status': 'match' if within_tolerance else 'mismatch',
                     'ai_value': ai_value,
                     'doctor_value': doctor_value,
+                    'evidence_status': 'verified' if within_tolerance else 'discrepancy_detected',
                     'difference': round(difference, 2),
                     'tolerance': tolerance,
                     'severity': 'low' if within_tolerance else 'high'
@@ -86,9 +103,10 @@ class VerificationEngine:
                     'severity': 'medium'
                 }
             elif not ai_value and doctor_mentioned and doctor_value:
-                # Doctor mentioned but AI didn't detect
+                # Reported value requires independent measurement evidence.
                 comparisons[param] = {
-                    'status': 'overstatement',
+                    'status': 'not_assessed',
+                    'evidence_status': 'insufficient_image_evidence',
                     'ai_value': None,
                     'doctor_value': doctor_value,
                     'severity': 'medium'
@@ -132,39 +150,32 @@ class VerificationEngine:
                 doctor_negated = False
                 
                 # Look for mentions in doctor's report
+                plane_name = structure_name.replace('_', ' ')
                 for keyword, doctor_data in doctor_category.items():
-                    if structure_name.replace('_', ' ') in keyword or keyword in structure_name.replace('_', ' '):
+                    report_name = keyword.replace('-', ' ')
+                    if report_name in plane_name or plane_name in report_name:
                         doctor_mentioned = True
                         doctor_negated = doctor_data.get('negated', False)
                         break
                 
-                # Determine status
-                if ai_present and ai_confidence >= self.confidence_thresholds['high']:
-                    if doctor_mentioned and not doctor_negated:
-                        status = 'match'
-                        severity = 'low'
-                    elif doctor_mentioned and doctor_negated:
-                        status = 'mismatch'
-                        severity = 'high'
-                    elif not doctor_mentioned:
-                        status = 'omission'
-                        severity = 'medium'
-                    else:
-                        status = 'uncertain'
-                        severity = 'low'
-                elif not ai_present or ai_confidence < self.confidence_thresholds['high']:
-                    if doctor_mentioned and not doctor_negated:
-                        status = 'overstatement'
-                        severity = 'medium'
-                    else:
-                        status = 'match'
-                        severity = 'low'
-                else:
+                severity = 'low'
+                if not ai_present:
+                    status = 'not_assessed'
+                elif ai_confidence < self.confidence_thresholds['high'] or not doctor_mentioned:
                     status = 'uncertain'
-                    severity = 'low'
-                
+                elif doctor_negated:
+                    status, severity = 'mismatch', 'high'
+                else:
+                    status = 'match'
+
                 category_comparisons[structure_name] = {
                     'status': status,
+                    'evidence_status': {
+                        'match': 'verified',
+                        'mismatch': 'discrepancy_detected',
+                        'not_assessed': 'insufficient_image_evidence',
+                        'uncertain': 'uncertain',
+                    }[status],
                     'ai_present': ai_present,
                     'ai_confidence': ai_confidence,
                     'doctor_mentioned': doctor_mentioned,
@@ -201,10 +212,11 @@ class VerificationEngine:
         # Count structure agreements
         for category in structure_comparisons.values():
             for comparison in category.values():
-                total_items += 1
-                if comparison['status'] == 'match':
-                    agreements += 1
-        
+                if comparison['status'] in {'match', 'mismatch'}:
+                    total_items += 1
+                    if comparison['status'] == 'match':
+                        agreements += 1
+
         if total_items == 0:
             return 0.0
         
@@ -242,7 +254,8 @@ class VerificationEngine:
         # Compare measurements
         measurement_comparisons = self.compare_measurements(
             ai_findings.get('biometry', {}),
-            doctor_findings.get('measurements', {})
+            doctor_findings.get('measurements', {}),
+            require_evidence=ai_findings.get('evidence_schema') == 'phase4',
         )
         
         # Compare structures
@@ -251,6 +264,25 @@ class VerificationEngine:
             doctor_findings.get('structures', {})
         )
         
+        for item in measurement_comparisons.values():
+            item.setdefault("finding_status", {
+                "match": "verified", "mismatch": "discrepancy_detected", "omission": "unverifiable",
+            }.get(item["status"], "unverifiable"))
+        for category in structure_comparisons.values():
+            for item in category.values():
+                state = item["evidence_status"]
+                item["finding_status"] = "unverifiable" if state == "insufficient_image_evidence" else state
+                item["evidence_scope"] = "plane_observation"
+                item["reason"] = {
+                    "unverifiable": "supported_plane_evidence_unavailable",
+                    "uncertain": "plane_or_report_match_uncertain",
+                    "verified": "plane_label_agrees_with_report_mention",
+                    "discrepancy_detected": "plane_label_conflicts_with_report_mention",
+                }[item["finding_status"]]
+                if ai_findings.get("evidence_schema") == "phase4" and state in {"verified", "discrepancy_detected"}:
+                    item.update(finding_status="uncertain", evidence_status="uncertain", status="uncertain",
+                                reason="validated_standard_plane_evidence_unavailable")
+
         # Calculate agreement rate
         agreement_rate = self.calculate_agreement_rate(
             measurement_comparisons,
@@ -258,7 +290,13 @@ class VerificationEngine:
         )
         
         # Assess risk level
-        risk_level = self.assess_risk_level(agreement_rate)
+        has_comparison = any(
+            item['status'] in {'match', 'mismatch'}
+            for item in (*measurement_comparisons.values(), *(
+                item for category in structure_comparisons.values() for item in category.values()
+            ))
+        )
+        risk_level = self.assess_risk_level(agreement_rate) if has_comparison else 'unknown'
         
         # Count discrepancies by type
         discrepancies = {
@@ -297,6 +335,12 @@ class VerificationEngine:
             'measurement_comparisons': measurement_comparisons,
             'structure_comparisons': structure_comparisons,
             'agreement_rate': round(agreement_rate, 3),
+            'evidence_context': {
+                'schema_version': ai_findings.get('evidence_schema'),
+                'classifier_version': ai_findings.get('model_version'),
+                'image_quality': ai_findings.get('overall_quality'),
+                'image_analysis_status': ai_findings.get('analysis_status'),
+            },
             'risk_level': risk_level,
             'discrepancy_counts': discrepancies
         }

@@ -1,0 +1,14 @@
+flowchart TD
+    node0["Decoded ultrasound frame"]
+    node1["Grayscale resize and TTA"]
+    node2["EfficientNetV2-S and Grad-CAM"]
+    node3["Review and physical scale"]
+    node4["Dual HC segmentation"]
+    node5["Disagreement gate"]
+    node6["Research estimate or abstention"]
+    node0 --> node1
+    node1 --> node2
+    node0 --> node3
+    node3 --> node4
+    node4 --> node5
+    node5 --> node6

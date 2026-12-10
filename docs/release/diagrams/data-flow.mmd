@@ -1,0 +1,15 @@
+flowchart TD
+    node0["Upload and report"]
+    node1["Validated input"]
+    node2["Image pixels"]
+    node3["Report fields"]
+    node4["Image evidence"]
+    node5["Finding comparisons"]
+    node6["Minimal JSON and PDF"]
+    node0 --> node1
+    node1 --> node2
+    node1 --> node3
+    node2 --> node4
+    node3 --> node5
+    node4 --> node5
+    node5 --> node6
