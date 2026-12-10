@@ -88,6 +88,15 @@ class CaseDatabase:
             return self._row_to_dict(row)
         return None
     
+    def delete_case(self, case_id: int) -> None:
+        """Remove a retained row by primary key."""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute("DELETE FROM cases WHERE id = ?", (case_id,))
+        finally:
+            conn.close()
+
     def get_recent_cases(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Get most recent cases."""
         conn = sqlite3.connect(self.db_path)

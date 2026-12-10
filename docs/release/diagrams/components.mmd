@@ -1,0 +1,14 @@
+flowchart TD
+    node0["API server"]
+    node1["Case database"]
+    node2["Export formatter"]
+    node3["RadVerify pipeline"]
+    node4["Report parser"]
+    node5["Image evidence and comparison"]
+    node6["Research inference and registry"]
+    node0 --> node1
+    node0 --> node2
+    node0 --> node3
+    node3 --> node4
+    node3 --> node5
+    node3 --> node6

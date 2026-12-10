@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import requests
+import base64
+import os
 import streamlit as st
 
 API_BASE = "http://localhost:8000"
-API_KEY = "radverify_secret_key"
+API_KEY = os.getenv("RADVERIFY_API_KEY", "")
 
 
 def init_state() -> None:
@@ -55,10 +57,8 @@ def inject_css() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Lexend:wght@400;600;700;800&family=Manrope:wght@400;500;600;700&display=swap');
-
-        .stApp { background:#f3f5f8; color:#111827; font-family:'Manrope',sans-serif; }
-        h1,h2,h3,h4 { font-family:'Lexend',sans-serif; letter-spacing:-0.02em; }
+        .stApp { background:#f3f5f8; color:#111827; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+        h1,h2,h3,h4 { font-family:system-ui,-apple-system,"Segoe UI",sans-serif; letter-spacing:-0.02em; }
 
         #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] { display:none !important; }
         header[data-testid="stHeader"] { background:transparent !important; border:none !important; box-shadow:none !important; }
@@ -1120,6 +1120,8 @@ def render_analysis() -> None:
     with col1:
         st.markdown("<div class='dark-panel dark-viewer'>", unsafe_allow_html=True)
         enhanced_bytes = _resolve_image_bytes(result.get("enhanced_image_path"))
+        if result.get("enhanced_png_base64"):
+            enhanced_bytes = base64.b64decode(result["enhanced_png_base64"])
         original_bytes = st.session_state.image_bytes
         if enhanced_bytes or original_bytes:
             tabs = st.tabs(["Enhanced", "Original"])
@@ -1156,6 +1158,7 @@ def render_analysis() -> None:
             "<div class='dark-panel dark-report'><div class='dark-head'><div class='dark-title'>Report Views</div><div style='display:flex;gap:6px;'><div style='width:10px;height:10px;border-radius:999px;background:#DF495A;'></div><div style='width:10px;height:10px;border-radius:999px;background:#f59e0b;'></div></div></div>",
             unsafe_allow_html=True,
         )
+        st.caption(result.get("research_use_notice") or "Research use only. Clinical validation is required.")
         tabs = st.tabs(["Doctor Report", "AI Generated Report"])
 
         with tabs[0]:
@@ -1171,9 +1174,23 @@ def render_analysis() -> None:
             for name, info in (verification.get("measurement_comparisons") or {}).items():
                 if not isinstance(info, dict):
                     continue
-                measurement_lines.append(
-                    f"{name}: {str(info.get('status','-')).upper()} (AI={info.get('ai_value')}, Doctor={info.get('doctor_value')}, diff={info.get('difference')}, tol={info.get('tolerance')})"
-                )
+                label = str(info.get("finding_status") or info.get("evidence_status") or info.get("status", "-")).replace("_", " ").capitalize()
+                ai_value = info.get("ai_value")
+                doctor_value = info.get("doctor_value")
+                ai_text = "unverifiable" if ai_value is None else f"{ai_value} mm"
+                doctor_text = "unavailable" if doctor_value is None else f"{doctor_value} mm"
+                measurement_lines.append(f"{name}: {label} (AI: {ai_text}; report: {doctor_text})")
+            evidence_context = verification.get("evidence_context") or {}
+            if evidence_context.get("schema_version"):
+                with st.expander("Verification evidence"):
+                    if evidence_context.get("classifier_version"):
+                        st.caption(f"Classifier SHA-256 {evidence_context['classifier_version']}")
+                    st.json({
+                        name: {"status": row.get("finding_status"), "reason": row.get("reason"),
+                               "uncertainty_interval_mm": row.get("measurement_interval_mm")}
+                        for name, row in (verification.get("measurement_comparisons") or {}).items()
+                        if isinstance(row, dict)
+                    })
             if not measurement_lines:
                 measurement_lines.append("No measurement discrepancies.")
             bullets = "".join([f"<li>{line}</li>" for line in measurement_lines])

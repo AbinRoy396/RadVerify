@@ -1,0 +1,12 @@
+flowchart TD
+    node0["Browser upload"]
+    node1["API queues and returns job ID"]
+    node2["Worker runs pipeline"]
+    node3["Browser polls job"]
+    node4["API returns result"]
+    node5["Browser requests download or deletion"]
+    node0 --> node1
+    node1 --> node2
+    node2 --> node3
+    node3 --> node4
+    node4 --> node5

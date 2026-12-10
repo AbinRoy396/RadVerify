@@ -33,12 +33,17 @@ def load_paths(split_dir: Path, labels: list[str]):
     return rows
 
 
+IMAGENET_MEAN = tf.constant([0.485, 0.456, 0.406], dtype=tf.float32)
+IMAGENET_STD = tf.constant([0.229, 0.224, 0.225], dtype=tf.float32)
+
 def preprocess(paths: list[Path]) -> tf.Tensor:
     xs = []
     for p in paths:
         img = tf.io.decode_image(tf.io.read_file(str(p)), channels=3, expand_animations=False)
         img = tf.image.resize(img, [224, 224])
-        xs.append(tf.cast(img, tf.float32) / 255.0)
+        img = tf.cast(img, tf.float32) / 255.0
+        img = (img - IMAGENET_MEAN) / IMAGENET_STD
+        xs.append(img)
     return tf.stack(xs, axis=0)
 
 

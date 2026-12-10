@@ -32,9 +32,16 @@ def test_measure_biometry(analyzer):
     measurements = analyzer.measure_biometry(img)
     assert 'BPD' in measurements
     assert 'HC' in measurements
-    assert measurements['BPD']['value'] > 0
-    assert measurements['HC']['value'] > 0
-    assert measurements['BPD']['method'] == 'cv_ellipse'
+    assert measurements['BPD']['value'] is None
+    assert measurements['HC']['reason'] == 'missing_calibration'
+    measurements = analyzer.measure_biometry(
+        img, 0.5, masks={'head': img[:, :, 0]},
+        landmarks={'BPD': [(256, 176), (256, 336)]},
+    )
+    assert measurements['BPD']['value'] == 80
+    assert measurements['HC']['value'] == pytest.approx(284, abs=2)
+    assert measurements['AC']['value'] is None
+
 
 def test_assess_image_quality(analyzer):
     # Good quality image

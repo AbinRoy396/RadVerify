@@ -18,3 +18,13 @@ logs
 
 repo_remote
 $wd
+
+.venv_release
+.venv_gpu_release
+.venv_research
+output
+.env
+.env.*
+*.db
+*.sqlite*
+*.dcm

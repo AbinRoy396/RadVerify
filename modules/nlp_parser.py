@@ -23,7 +23,7 @@ class NLPParser:
     
     # Negation keywords
     NEGATION_KEYWORDS = [
-        'no', 'not', 'absent', 'negative', 'without', 'unremarkable',
+        'no', 'not', 'absent', 'negative', 'without',
         'no evidence of', 'fails to demonstrate', 'does not show'
     ]
     
@@ -35,8 +35,9 @@ class NLPParser:
     
     # Structure keywords mapping
     STRUCTURE_KEYWORDS = {
+        'biometry': ['abdomen', 'abdominal circumference', 'femur', 'femoral length'],
         'brain': ['brain', 'skull', 'cranium', 'ventricle', 'cerebellum', 'cavum septum pellucidum'],
-        'heart': ['heart', 'cardiac', 'four-chamber', 'atrium', 'ventricle'],
+        'heart': ['heart', 'cardiac', 'four-chamber', 'four chamber', 'atrium', 'ventricle'],
         'spine': ['spine', 'spinal', 'vertebra', 'vertebrae'],
         'face': ['face', 'facial', 'profile', 'nasal bone', 'lip', 'lips'],
         'organs': ['stomach', 'kidney', 'kidneys', 'bladder', 'liver'],
@@ -78,7 +79,7 @@ class NLPParser:
             return [sent.text.strip() for sent in doc.sents]
         else:
             # Basic sentence splitting
-            sentences = re.split(r'[.!?]+', text)
+            sentences = re.split(r'(?<!\d)\.|\.(?!\d)|[!?;\n]+', text)
             return [s.strip() for s in sentences if s.strip()]
     
     def detect_negation(self, sentence: str) -> bool:
@@ -92,7 +93,7 @@ class NLPParser:
             True if negation detected
         """
         sentence_lower = sentence.lower()
-        return any(keyword in sentence_lower for keyword in self.NEGATION_KEYWORDS)
+        return any(re.search(rf"\b{re.escape(keyword)}\b", sentence_lower) for keyword in self.NEGATION_KEYWORDS)
     
     def detect_uncertainty(self, sentence: str) -> str:
         """
@@ -127,27 +128,24 @@ class NLPParser:
         text_lower = text.lower()
         
         for param, keywords in self.BIOMETRY_KEYWORDS.items():
-            for keyword in keywords:
-                # Look for pattern like "BPD: 47.2 mm" or "biparietal diameter 47.2mm"
-                pattern = rf'{keyword}[:\s]+(\d+\.?\d*)\s*mm'
-                match = re.search(pattern, text_lower)
-                
-                if match:
-                    value = float(match.group(1))
-                    measurements[param] = {
-                        'value': value,
-                        'unit': 'mm',
-                        'mentioned': True
-                    }
-                    break
-            
-            if param not in measurements:
-                measurements[param] = {
-                    'value': None,
-                    'unit': 'mm',
-                    'mentioned': False
-                }
-        
+            aliases = "|".join(re.escape(keyword) for keyword in keywords)
+            pattern = rf"\b(?:{aliases})\b\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(mm|cm)\b"
+            values = set()
+            for sentence in self.extract_sentences(text_lower):
+                if self.detect_negation(sentence) or self.detect_uncertainty(sentence) != "definite":
+                    continue
+                for number, unit in re.findall(pattern, sentence):
+                    value = float(number.replace(",", ".")) * (10 if unit == "cm" else 1)
+                    if value > 0:
+                        values.add(round(value, 4))
+            mentioned = bool(re.search(rf"\b(?:{aliases})\b", text_lower))
+            measurements[param] = {
+                "value": next(iter(values)) if len(values) == 1 else None,
+                "unit": "mm",
+                "mentioned": mentioned,
+                "uncertain": len(values) > 1,
+            }
+
         return measurements
     
     def extract_structure_mentions(self, text: str) -> Dict[str, Any]:

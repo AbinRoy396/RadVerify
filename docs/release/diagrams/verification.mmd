@@ -1,0 +1,12 @@
+flowchart TD
+    node0["Parsed report value"]
+    node1["Evidence eligibility"]
+    node2["Supported independent image evidence"]
+    node3["Compare with uncertainty"]
+    node4["Abstain if unsupported"]
+    node5["Per-finding outcome"]
+    node0 --> node1
+    node2 --> node1
+    node1 --> node3
+    node1 --> node4
+    node3 --> node5

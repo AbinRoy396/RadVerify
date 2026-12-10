@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "models": {
+    "legacy": {
+      "checkpoint": "models/best_model.keras",
+      "sha256": "48ff0b156e5282145822d9d53a0df26d2ca375d47b45711effbc8deebe0ce5d6",
+      "architecture": "EfficientNet-B0",
+      "eligibility": "rollback",
+      "dataset": "Historical membership unknown",
+      "input_resolution": 224,
+      "preprocessing": "Legacy API float RGB",
+      "evaluation": "data/phase2/core_original_test.json",
+      "limitations": "Historical scope only",
+      "classes": [
+        "biometry_abdomen",
+        "biometry_femur",
+        "brain_cerebellum",
+        "brain_skull",
+        "brain_ventricles",
+        "heart_four_chamber_view"
+      ]
+    },
+    "phase3": {
+      "checkpoint": "data/phase3/v2s_256/best.pt",
+      "sha256": "d5759da6d77e664ac2722d741d0947783b6dcea385bb9137e5031e4f83186d0b",
+      "architecture": "EfficientNetV2-S",
+      "eligibility": "preferred_research",
+      "dataset": "Fetal Planes DB plus exact FOCUS labels",
+      "input_resolution": 256,
+      "preprocessing": "Grayscale RGB, stretch, ImageNet normalization, three translation views",
+      "evaluation": "data/phase3/frozen_classification_results.json",
+      "limitations": "No independently validated six-class patient cohort",
+      "classes": [
+        "biometry_abdomen",
+        "biometry_femur",
+        "brain_cerebellum",
+        "brain_skull",
+        "brain_ventricles",
+        "heart_four_chamber_view"
+      ],
+      "temperature": 0.9064129171538341
+    },
+    "phase4-encoder": {
+      "checkpoint": "data/phase2/torch_v2s/best.pt",
+      "sha256": "c8277de97f3adb1bc1940f7b28255f5b7069525a1fef51730ced416af66dcc21",
+      "architecture": "EfficientNetV2-S",
+      "eligibility": "experimental",
+      "dataset": "Phase 2 Fetal Planes DB",
+      "input_resolution": 224,
+      "preprocessing": "Grayscale RGB, stretch, ImageNet normalization",
+      "evaluation": "data/phase2/core_candidate_test.json",
+      "limitations": "Baseline feature encoder for Phase 4 only",
+      "classes": [
+        "biometry_abdomen",
+        "biometry_femur",
+        "brain_cerebellum",
+        "brain_skull",
+        "brain_ventricles",
+        "heart_four_chamber_view"
+      ]
+    },
+    "phase4-gate": {
+      "checkpoint": "data/phase4/hierarchy/best.pt",
+      "sha256": "5503d3551a7e20b2752e97d78dc141bbdba759561a52d31f34ec7c205ede53ce",
+      "architecture": "Phase 4 Hierarchy",
+      "eligibility": "experimental",
+      "dataset": "Phase 2 features and labelled OOD development",
+      "input_resolution": "1280 features",
+      "preprocessing": "Phase 4 frozen encoder",
+      "evaluation": "data/phase4/hierarchy_results.json",
+      "limitations": "40.48% historical near-OOD rejection",
+      "thresholds": {
+        "0": 0.6984344124794006,
+        "1": 0.9603114724159241,
+        "2": 0.5295127034187317,
+        "3": 0.5516533851623535,
+        "4": 0.5732677578926086,
+        "5": 0.5732677578926086
+      }
+    },
+    "hc-primary": {
+      "checkpoint": "data/phase2/hc18_unet/best.keras",
+      "sha256": "d78184951e499a4e1cffaa2b96e10c373973a418736c587c9a30dff447a9ecc6",
+      "architecture": "U-Net",
+      "eligibility": "research_measurement",
+      "dataset": "HC18 annotated development",
+      "input_resolution": 96,
+      "preprocessing": "Grayscale stretch, unit intensity",
+      "evaluation": "data/phase4/hc_uncertainty_results.json",
+      "limitations": "Nominal interval coverage below target",
+      "mask_threshold": 0.65,
+      "interval_scale": 1.3803637849504276,
+      "disagreement_mm": 10.172779512662316
+    },
+    "hc-secondary": {
+      "checkpoint": "data/phase2/hc18_attention/best.keras",
+      "sha256": "b2872048b8c4fbd76f906ef5ca0c2c464209911bb48cede8d3d496ddef1e9d9c",
+      "architecture": "Attention U-Net",
+      "eligibility": "research_measurement",
+      "dataset": "HC18 annotated development",
+      "input_resolution": 96,
+      "preprocessing": "Grayscale stretch, unit intensity",
+      "evaluation": "data/phase4/hc_uncertainty_results.json",
+      "limitations": "Disagreement comparator",
+      "mask_threshold": 0.5
+    }
+  }
+}

@@ -1,6 +1,6 @@
 param(
     [string]$BaseUrl = "http://localhost:8000",
-    [string]$ApiKey = "radverify_secret_key"
+    [string]$ApiKey = $env:RADVERIFY_API_KEY
 )
 
 $ErrorActionPreference = "Stop"

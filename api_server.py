@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from datetime import datetime, timezone
+import hmac
+from threading import Lock
 import io
 import json
 import logging
@@ -13,16 +17,22 @@ from contextlib import asynccontextmanager
 from collections import defaultdict, deque
 from importlib import metadata
 from pathlib import Path
+import re
 from typing import Any, Deque, Dict, List
+from urllib.parse import urlsplit
+
+from starlette.datastructures import Headers
 
 import numpy as np
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.security.api_key import APIKey, APIKeyHeader
 from PIL import Image
 
 from modules.database import CaseDatabase
+from modules.report_exports import pdf, payload
+from modules.model_registry import ROOT as MODEL_ROOT, records, verified_path
 from pipeline import RadVerifyPipeline
 
 try:
@@ -46,6 +56,11 @@ if not logger.handlers:
     logger.addHandler(handler)
 logger.setLevel(logging.INFO)
 
+RETAIN_CASES = os.getenv("RADVERIFY_RETAIN_CASES", "0") == "1"
+JOB_TTL_SECONDS = int(os.getenv("RADVERIFY_JOB_TTL_SECONDS", "900"))
+MAX_JOBS = int(os.getenv("RADVERIFY_MAX_JOBS", "32"))
+INFERENCE_LOCK = Lock()
+
 MAX_UPLOAD_BYTES = int(os.getenv("RADVERIFY_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
 REQUEST_TIMEOUT_SECONDS = float(os.getenv("RADVERIFY_REQUEST_TIMEOUT_SECONDS", "120"))
 RATE_LIMIT_REQUESTS = int(os.getenv("RADVERIFY_RATE_LIMIT_REQUESTS", "30"))
@@ -64,6 +79,9 @@ ALLOWED_CONTENT_TYPES = {
 }
 API_KEY_ENV = "RADVERIFY_API_KEY"
 API_KEY = os.getenv(API_KEY_ENV)
+INFERENCE_DEVICE = os.getenv("RADVERIFY_DEVICE", "auto").lower()
+if INFERENCE_DEVICE not in {"auto", "cpu", "cuda"}:
+    raise ValueError("RADVERIFY_DEVICE must be auto, cpu, or cuda")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 SETTINGS_FILE = Path("data") / "settings.json"
 SETTINGS_CACHE: Dict[str, Any] = {}
@@ -161,9 +179,23 @@ class JobStore:
         self.jobs: Dict[str, Dict[str, Any]] = {}
         self.lock = asyncio.Lock()
 
+    def _prune(self):
+        now = time.time()
+        expired = [key for key,value in self.jobs.items()
+                   if value["status"] in {"completed","failed"} and now-value["updated_at"]>JOB_TTL_SECONDS]
+        for key in expired:
+            self.jobs.pop(key)
+
+    async def delete(self, job_id):
+        async with self.lock:
+            return self.jobs.pop(job_id, None)
+
     async def create(self, request_id: str) -> str:
         job_id = str(uuid.uuid4())
         async with self.lock:
+            self._prune()
+            if len(self.jobs) >= MAX_JOBS:
+                _error(429,"job_capacity","Local analysis capacity reached",request_id=request_id)
             self.jobs[job_id] = {
                 "job_id": job_id,
                 "request_id": request_id,
@@ -197,6 +229,7 @@ class JobStore:
 
     async def get(self, job_id: str) -> Dict[str, Any] | None:
         async with self.lock:
+            self._prune()
             return self.jobs.get(job_id)
 
 
@@ -213,13 +246,13 @@ async def get_api_key(request: Request, header_key: str = Security(api_key_heade
     request_id = getattr(request.state, "request_id", None)
     if not API_KEY:
         _error(503, "security_not_configured", f"{API_KEY_ENV} is not set", request_id=request_id)
-    if header_key == API_KEY:
+    if header_key and hmac.compare_digest(header_key.encode(), API_KEY.encode()):
         return header_key
     _error(403, "invalid_api_key", "Could not validate API Key", request_id=request_id)
 
 
 pipeline = RadVerifyPipeline()
-db = CaseDatabase()
+db = CaseDatabase(str(Path(os.getenv("RADVERIFY_CASE_DB", "data/case_history.db")).resolve()))
 STARTUP_STATUS: Dict[str, Any] = {}
 METRICS = AppMetrics()
 JOBS = JobStore()
@@ -300,8 +333,7 @@ def _check_optional_dependencies() -> Dict[str, Any]:
 
 def _save_enhanced_image(image: np.ndarray, output_dir: str = "logs") -> str:
     Path(output_dir).mkdir(parents=True, exist_ok=True)
-    ts = int(time.time())
-    out_path = Path(output_dir) / f"enhanced_{ts}.png"
+    out_path = Path(output_dir) / f"enhanced_{uuid.uuid4().hex}.png"
     img = image
     if img.dtype != np.uint8:
         img = np.clip(img, 0, 255)
@@ -334,6 +366,18 @@ def _detect_magic_mime(data: bytes) -> str:
 
 def _validate_image_dimensions(data: bytes, request_id: str):
     if _looks_like_dicom(data):
+        try:
+            import pydicom
+            header = pydicom.dcmread(io.BytesIO(data), stop_before_pixels=True)
+            width,height = int(header.Columns),int(header.Rows)
+            if int(header.get("NumberOfFrames",1)) != 1:
+                _error(415,"multiple_dicom_frames","Upload a single DICOM frame",request_id=request_id)
+        except HTTPException:
+            raise
+        except Exception:
+            _error(400,"invalid_dicom_header","Invalid DICOM metadata",request_id=request_id)
+        if not 0 < width <= MAX_IMAGE_DIMENSION or not 0 < height <= MAX_IMAGE_DIMENSION:
+            _error(413,"image_dimensions_too_large","DICOM dimensions exceed upload policy",request_id=request_id)
         return
     try:
         with Image.open(io.BytesIO(data)) as img:
@@ -364,7 +408,7 @@ def _check_upload(scan: UploadFile, data: bytes, request_id: str):
         _error(
             415,
             "unsupported_media_type",
-            f"Unsupported content type: {content_type}",
+            "Unsupported image media type.",
             request_id=request_id,
         )
     magic_type = _detect_magic_mime(data)
@@ -396,31 +440,47 @@ def _check_model_compatibility() -> Dict[str, Any]:
 
 
 def _sanitize_results_for_response(results: Dict[str, Any], request_id: str, start: float) -> Dict[str, Any]:
-    enhanced = results.get("enhanced_image")
-    enhanced_path = None
+    def encode(image):
+        stream = io.BytesIO()
+        Image.fromarray(image).save(stream,format="PNG")
+        return base64.b64encode(stream.getvalue()).decode("ascii")
+
+    enhanced = results.pop("enhanced_image", None)
+    results.pop("original_image", None)
+    results["enhanced_image_path"] = None
     if enhanced is not None:
-        enhanced_path = _save_enhanced_image(enhanced)
-        results["enhanced_image_path"] = enhanced_path
-
-    case_data = {
-        "patient_id": "API_USER_" + str(int(time.time())),
-        "ai_findings": results.get("ai_findings", {}),
-        "doctor_findings": results.get("doctor_findings", {}),
-        "verification_results": results.get("verification_results", {}),
-        "comparison_report": results.get("comparison_report_text", ""),
-        "medical_narrative": results.get("medical_narrative", ""),
-        "image_path": enhanced_path or f"api_upload_{int(time.time())}.png",
-    }
-    case_id = db.save_case(case_data)
-    results["case_id"] = case_id
+        results["enhanced_png_base64"] = encode(enhanced)
+    for stage in results.get("research", {}).values():
+        for key in ("grad_cam", "mask", "overlay"):
+            if key in stage:
+                stage[key+"_png_base64"] = encode(stage.pop(key))
+    if RETAIN_CASES:
+        path = _save_enhanced_image(enhanced) if enhanced is not None else None
+        results["enhanced_image_path"] = path
+        results["case_id"] = db.save_case({
+            "patient_id": request_id, "ai_findings": results.get("ai_findings", {}),
+            "doctor_findings": results.get("doctor_findings", {}),
+            "verification_results": results.get("verification_results", {}),
+            "comparison_report": results.get("comparison_report_text", ""),
+            "medical_narrative": results.get("medical_narrative", ""),
+            "image_path": path,
+        })
+    else:
+        results["case_id"] = None
     results["request_id"] = request_id
-    results["runtime_ms"] = round((time.perf_counter() - start) * 1000.0, 2)
-
-    if "original_image" in results:
-        del results["original_image"]
-    if "enhanced_image" in results:
-        del results["enhanced_image"]
+    results["created_at"] = datetime.now(timezone.utc).isoformat()
+    results["runtime_ms"] = round((time.perf_counter() - start) * 1000, 2)
     return results
+
+
+def _run_pipeline(data, filename, report, enhance, research_mode, plane_reviewed, consent_explanation):
+    image = io.BytesIO(data)
+    image.name = "scan" + Path(filename.replace(chr(92),"/")).suffix.lower()
+    # Hold the thread lock until native inference actually stops, including after an HTTP timeout.
+    with INFERENCE_LOCK:
+        return pipeline.process(image, report, enhance, research_mode=research_mode,
+                                plane_reviewed=plane_reviewed, consent_explanation=consent_explanation,
+                                research_device=INFERENCE_DEVICE)
 
 
 def _startup_check() -> None:
@@ -462,13 +522,78 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="RadVerify API",
     description="Professional API for Pregnancy Ultrasound Verification",
-    version="1.3.1",
+    version="2.0.1",
     lifespan=lifespan,
 )
 
+class RequestBodyPolicy:
+    """Reject unauthenticated uploads and limit transport bytes before form parsing."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        route = (scope.get("method"), scope.get("path"))
+        upload = route in {("POST", "/verify"), ("POST", "/verify-async")}
+        if scope["type"] != "http" or not (upload or route == ("PUT", "/settings")):
+            await self.app(scope, receive, send)
+            return
+
+        headers = Headers(scope=scope)
+        supplied = headers.get("x-api-key", "")
+        error = None
+        limit = MAX_UPLOAD_BYTES + 256 * 1024 if upload else 1024 * 1024
+        length = headers.get("content-length")
+        media_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if not API_KEY:
+            error = (503, "security_not_configured", "Local API key is not configured")
+        elif not hmac.compare_digest(supplied.encode(), API_KEY.encode()):
+            error = (403, "invalid_api_key", "Could not validate API Key")
+        elif upload and media_type != "multipart/form-data":
+            error = (415, "unsupported_media_type", "Use a multipart image and report upload")
+        elif length is not None:
+            if not re.fullmatch(r"[0-9]{1,18}", length):
+                error = (400, "invalid_content_length", "Invalid content length")
+            elif int(length) > limit:
+                error = (413, "payload_too_large", "Request body exceeds the upload limit")
+
+        if error:
+            status, code, message = error
+            await JSONResponse({"error": {"code": code, "message": message}}, status_code=status)(scope, receive, send)
+            return
+
+        size = 0
+
+        async def bounded_receive():
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > limit:
+                    _error(413, "payload_too_large", "Request body exceeds the upload limit")
+            return message
+
+        await self.app(scope, bounded_receive, send)
+
+
+app.add_middleware(RequestBodyPolicy)
+
+
+def loopback_origins():
+    configured = os.getenv("RADVERIFY_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
+    origins = []
+    for value in configured.split(","):
+        origin = value.strip()
+        parsed = urlsplit(origin)
+        if (parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                and not (parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment)):
+            origins.append(origin)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=loopback_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -478,7 +603,7 @@ app.add_middleware(
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
     start = time.perf_counter()
-    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    request_id = str(uuid.uuid4())
     request.state.request_id = request_id
     response = None
     success = False
@@ -505,7 +630,7 @@ async def request_context_middleware(request: Request, call_next):
             "event": "http_request",
             "request_id": request_id,
             "method": request.method,
-            "path": request.url.path,
+            "path": getattr(request.scope.get("route"), "path", None) or "<unmatched>",
             "status": getattr(response, "status_code", 500),
             "latency_ms": round(elapsed_ms, 2),
             "client": request.client.host if request.client else "unknown",
@@ -520,6 +645,26 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if isinstance(detail, dict):
         detail.setdefault("request_id", request_id)
     return JSONResponse(status_code=exc.status_code, content={"detail": detail})
+
+
+FRONTEND_ROOT = Path(__file__).resolve().parent / "frontend"
+
+
+@app.get("/", include_in_schema=False)
+def frontend_index():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(FRONTEND_ROOT / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/styles.css", include_in_schema=False)
+@app.get("/script.js", include_in_schema=False)
+@app.get("/fonts/manrope.ttf", include_in_schema=False)
+@app.get("/fonts/lexend.ttf", include_in_schema=False)
+def frontend_asset(request: Request):
+    from fastapi.responses import FileResponse
+
+    return FileResponse(FRONTEND_ROOT / request.url.path[1:])
 
 
 @app.get("/health")
@@ -617,33 +762,34 @@ async def verify_report(
     scan: UploadFile = File(..., description="Single medical scan (jpg/png/bmp/tiff/dcm)"),
     report: str = Form(..., description="Radiology report text"),
     enhance: bool = Form(True, description="Apply AI enhancement (slower, may improve quality)"),
+    research_mode: bool = Form(False),
+    plane_reviewed: bool = Form(False),
+    consent_explanation: bool = Form(False),
     api_key: APIKey = Depends(get_api_key),
 ) -> Dict[str, Any]:
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     client_ip = request.client.host if request.client else "unknown"
-    if not RATE_LIMITER.allow(f"{client_ip}:{api_key}"):
+    if not RATE_LIMITER.allow(client_ip):
         _error(429, "rate_limited", "Too many requests. Please retry later.", request_id=request_id)
 
-    data = await scan.read()
+    if len(report) > 50_000:
+        _error(413, "report_too_long", "Report exceeds 50,000 characters", request_id=request_id)
+    data = await scan.read(MAX_UPLOAD_BYTES + 1)
     _check_upload(scan, data, request_id)
-    img_io = io.BytesIO(data)
-    img_io.name = scan.filename or "uploaded_scan.png"
 
     start = time.perf_counter()
     try:
         results = await asyncio.wait_for(
             asyncio.to_thread(
-                pipeline.process,
-                image_file=img_io,
-                doctor_report_text=report,
-                enhance_image=enhance,
+                _run_pipeline, data, scan.filename or "scan.png", report, enhance,
+                research_mode, plane_reviewed, consent_explanation,
             ),
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
     except TimeoutError:
         _error(504, "pipeline_timeout", "Pipeline timed out", request_id=request_id)
-    except Exception as exc:
-        _error(500, "pipeline_exception", str(exc), request_id=request_id)
+    except Exception:
+        _error(500, "pipeline_exception", "Analysis failed", request_id=request_id)
 
     if not results.get("success"):
         stage = results.get("stage")
@@ -671,18 +817,16 @@ async def verify_report(
     return results
 
 
-async def _run_verify_job(job_id: str, data: bytes, filename: str, report: str, enhance: bool):
+async def _run_verify_job(job_id, data, filename, report, enhance, research_mode, plane_reviewed, consent_explanation):
+    if not await JOBS.get(job_id):
+        return
     await JOBS.set_running(job_id)
     try:
         start = time.perf_counter()
-        img_io = io.BytesIO(data)
-        img_io.name = filename
         results = await asyncio.wait_for(
             asyncio.to_thread(
-                pipeline.process,
-                image_file=img_io,
-                doctor_report_text=report,
-                enhance_image=enhance,
+                _run_pipeline, data, filename, report, enhance,
+                research_mode, plane_reviewed, consent_explanation,
             ),
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
@@ -690,10 +834,14 @@ async def _run_verify_job(job_id: str, data: bytes, filename: str, report: str, 
             stage = results.get("stage")
             await JOBS.set_error(job_id, f"pipeline_stage_failed:{stage}")
             return
+        if not await JOBS.get(job_id):
+            return
         results = _sanitize_results_for_response(results, request_id=job_id, start=start)
         await JOBS.set_result(job_id, results)
-    except Exception as exc:
-        await JOBS.set_error(job_id, str(exc))
+    except TimeoutError:
+        await JOBS.set_error(job_id, "pipeline_timeout")
+    except Exception:
+        await JOBS.set_error(job_id, "pipeline_exception")
 
 
 @app.post("/verify-async", response_model=Dict[str, Any])
@@ -702,16 +850,22 @@ async def verify_report_async(
     scan: UploadFile = File(..., description="Single medical scan (jpg/png/bmp/tiff/dcm)"),
     report: str = Form(..., description="Radiology report text"),
     enhance: bool = Form(True, description="Apply AI enhancement"),
+    research_mode: bool = Form(False),
+    plane_reviewed: bool = Form(False),
+    consent_explanation: bool = Form(False),
     api_key: APIKey = Depends(get_api_key),
 ) -> Dict[str, Any]:
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
     client_ip = request.client.host if request.client else "unknown"
-    if not RATE_LIMITER.allow(f"{client_ip}:{api_key}"):
+    if not RATE_LIMITER.allow(client_ip):
         _error(429, "rate_limited", "Too many requests. Please retry later.", request_id=request_id)
-    data = await scan.read()
+    if len(report) > 50_000:
+        _error(413, "report_too_long", "Report exceeds 50,000 characters", request_id=request_id)
+    data = await scan.read(MAX_UPLOAD_BYTES + 1)
     _check_upload(scan, data, request_id)
     job_id = await JOBS.create(request_id=request_id)
-    asyncio.create_task(_run_verify_job(job_id, data, scan.filename or "uploaded_scan.png", report, enhance))
+    asyncio.create_task(_run_verify_job(job_id, data, scan.filename or "uploaded_scan.png", report, enhance,
+                                        research_mode, plane_reviewed, consent_explanation))
     return {"job_id": job_id, "status": "queued", "request_id": request_id}
 
 
@@ -723,9 +877,80 @@ async def get_verify_job(job_id: str, api_key: APIKey = Depends(get_api_key)) ->
     return job
 
 
+@app.get("/models")
+def list_models(api_key: APIKey = Depends(get_api_key)):
+    return records()
+
+
+@app.get("/runtime")
+def runtime_status(api_key: APIKey = Depends(get_api_key)):
+    spec = records()["phase3"]
+    cuda_available = False
+    gpu_name = None
+    try:
+        import torch
+
+        cuda_available = torch.cuda.is_available()
+        if cuda_available:
+            gpu_name = torch.cuda.get_device_name(0)
+    except ImportError:
+        pass
+
+    selected_device = "cuda" if cuda_available and INFERENCE_DEVICE != "cpu" else "cpu"
+    checkpoint_ready = False
+    checkpoint_error = None
+    try:
+        verified_path(spec, MODEL_ROOT)
+        checkpoint_ready = True
+    except FileNotFoundError:
+        checkpoint_error = "Restore the authorized Phase 3 checkpoint."
+    except (OSError, ValueError):
+        checkpoint_error = "The Phase 3 checkpoint could not be verified."
+
+    return {
+        "application": "research_only",
+        "active_model": "phase3",
+        "architecture": spec["architecture"],
+        "checkpoint": spec["checkpoint"],
+        "sha256": spec["sha256"],
+        "checkpoint_ready": checkpoint_ready,
+        "checkpoint_error": checkpoint_error,
+        "input_resolution": spec["input_resolution"],
+        "classes": spec["classes"],
+        "preprocessing": spec["preprocessing"],
+        "ood_gate": "unavailable",
+        "ood_reason": "no_compatible_validated_gate_for_selected_classifier",
+        "requested_device": INFERENCE_DEVICE,
+        "inference_device": selected_device,
+        "cuda_available": cuda_available,
+        "gpu_name": gpu_name,
+    }
+
+
+@app.delete("/verify-async/{job_id}")
+async def delete_job(job_id: str, api_key: APIKey = Depends(get_api_key)):
+    if not await JOBS.delete(job_id):
+        _error(404, "job_not_found", "Job not found")
+    return {"status": "deleted"}
+
+
+@app.get("/verify-async/{job_id}/export/{kind}")
+async def export_job(job_id: str, kind: str, include_visuals: bool = False, api_key: APIKey = Depends(get_api_key)):
+    job = await JOBS.get(job_id)
+    if not job or job["status"] != "completed":
+        _error(404, "result_unavailable", "Completed result unavailable")
+    if kind == "json":
+        return JSONResponse(payload(job["result"]), headers={"Content-Disposition":'attachment; filename="radverify.json"'})
+    if kind == "pdf":
+        data = await asyncio.to_thread(pdf,job["result"],include_visuals=include_visuals)
+        return Response(data,media_type="application/pdf",
+                        headers={"Content-Disposition":'attachment; filename="radverify.pdf"'})
+    _error(404,"unsupported_export","Choose JSON or PDF")
+
+
 @app.get("/history", response_model=List[Dict[str, Any]])
 async def get_history(limit: int = 10, api_key: APIKey = Depends(get_api_key)):
-    return db.get_recent_cases(limit=limit)
+    return db.get_recent_cases(limit=min(100, max(1, limit)))
 
 
 @app.get("/case/{case_id}", response_model=Dict[str, Any])
@@ -736,7 +961,22 @@ async def get_case_details(case_id: int, api_key: APIKey = Depends(get_api_key))
     return case
 
 
+@app.delete("/case/{case_id}")
+def delete_case(case_id: int, api_key: APIKey = Depends(get_api_key)):
+    case = db.get_case(case_id)
+    if not case:
+        _error(404, "case_not_found", "Case not found")
+    if case["image_path"]:
+        image = Path(case["image_path"]).resolve()
+        managed = Path("logs").resolve()
+        if image.parent != managed or not re.fullmatch(r"enhanced_[a-f0-9]{32}\.png", image.name):
+            _error(409, "unmanaged_case_image", "The retained image requires a local storage review")
+        image.unlink(missing_ok=True)
+    db.delete_case(case_id)
+    return {"status": "deleted"}
+
+
 if __name__ == "__main__":  # pragma: no cover
     import uvicorn
 
-    uvicorn.run("api_server:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("api_server:app", host="127.0.0.1", port=8000, reload=False)

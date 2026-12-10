@@ -10,52 +10,10 @@ from typing import Dict, Any, List
 import warnings
 import os
 import json
+import hashlib
 
 warnings.filterwarnings('ignore')
 
-
-class CalibrationDetector:
-    """Detects scale bars in ultrasound images to determine pixel-to-mm ratio."""
-    
-    def detect(self, image: np.ndarray) -> float:
-        """
-        Scan for calibration markings and return mm per pixel.
-        
-        Args:
-            image: Grayscale uint8 image
-            
-        Returns:
-            pixel_to_mm ratio (defaults to 0.25 if not found)
-        """
-        # Look for tick marks along the right or left edge
-        # Most ultrasound machines have a scale on the right
-        h, w = image.shape
-        right_strip = image[:, int(w*0.85):]
-        
-        # Binary threshold to find bright markings
-        _, binary = cv2.threshold(right_strip, 200, 255, cv2.THRESH_BINARY)
-        
-        # Search for vertical alignment of points (the scale bar)
-        y_coords, x_coords = np.where(binary > 0)
-        
-        if len(y_coords) > 10:
-            # Sort y coordinates and find gaps between points
-            unique_y = np.sort(np.unique(y_coords))
-            gaps = np.diff(unique_y)
-            
-            # Modal gap likely represents the 1cm or 5mm mark
-            if len(gaps) > 0:
-                counts = np.bincount(gaps)
-                if len(counts) > 0:
-                    pixel_gap = np.argmax(counts)
-                    
-                    if pixel_gap > 10: # Realistic gap for a scale bar
-                        # Assume standard 10mm gap between major ticks
-                        # 10mm / pixel_gap = mm per pixel
-                        ratio = 10.0 / pixel_gap
-                        return round(ratio, 4)
-                        
-        return 0.25 # Default fallback
 
 class AIAnalyzer:
     """Analyzes ultrasound images to detect fetal structures and measurements."""
@@ -84,6 +42,7 @@ class AIAnalyzer:
         self.model_name = model_name
         self.confidence_threshold = confidence_threshold
         self.model = None
+        self.model_version = None
         
         # Initialize model (placeholder)
         if skip_model_init:
@@ -93,8 +52,6 @@ class AIAnalyzer:
             self._init_model()
         
         # Initialize sub-modules
-        self.calibration_detector = CalibrationDetector()
-        self.pixel_to_mm = 0.25 # Current active calibration
         self.labels = self._load_labels()
         self.class_thresholds = self._load_class_thresholds()
 
@@ -145,9 +102,6 @@ class AIAnalyzer:
         """Initialize the AI model."""
         try:
             import tensorflow as tf
-            from tensorflow.keras.applications import EfficientNetB0
-            from tensorflow.keras.models import Model
-            from tensorflow.keras.layers import GlobalAveragePooling2D, Dense
             
             print(f"Initializing {self.model_name} model...")
             
@@ -155,37 +109,33 @@ class AIAnalyzer:
             
             model_path = os.environ.get("RADVERIFY_MODEL_PATH", self._load_model_path())
             
-            if os.path.exists(model_path):
-                print(f"Loading custom trained model from {model_path}...")
-                # Use compile=False to avoid requiring training-only custom loss/metric functions at inference time.
-                self.model = tf.keras.models.load_model(model_path, compile=False)
+            if os.path.isfile(model_path):
+                with open(model_path, "rb") as checkpoint:
+                    if checkpoint.read(44).startswith(b"version https://git-lfs.github.com/spec/v1"):
+                        print("Ultrasound checkpoint is a Git LFS pointer. Model evidence is unavailable.")
+                        self.model = "rule_based"
+                        self.model_type = "rule_based"
+                        return
+                digest = hashlib.sha256()
+                with open(model_path, "rb") as checkpoint:
+                    for chunk in iter(lambda: checkpoint.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                from modules.model_registry import records
+
+                legacy = records()["legacy"]
+                expected = os.getenv("RADVERIFY_MODEL_SHA256") or (
+                    legacy["sha256"] if os.path.abspath(model_path) == os.path.abspath(legacy["checkpoint"]) else ""
+                )
+                if not expected or digest.hexdigest() != expected.lower():
+                    raise ValueError("Ultrasound checkpoint checksum is untrusted")
+                self.model = tf.keras.models.load_model(model_path, compile=False, safe_mode=True)
+                self.model_version = digest.hexdigest()
                 print("OK: Custom model loaded successfully")
                 self.model_type = "custom_trained"
             else:
-                print(f"Custom model not found at {model_path}")
-                print("Falling back to pre-trained EfficientNet-B0 (ImageNet)...")
-                
-                # Load pre-trained EfficientNet-B0 with ImageNet weights
-                base_model = EfficientNetB0(
-                    weights='imagenet',
-                    include_top=False,
-                    input_shape=(224, 224, 3)
-                )
-                
-                # Add custom classification head for ultrasound features
-                x = base_model.output
-                x = GlobalAveragePooling2D()(x)
-                x = Dense(256, activation='relu')(x)
-                
-                # Output layer for structure presence classification
-                predictions = Dense(3, activation='softmax')(x) # 3 classes: benign, malignant, normal
-                
-                # Create the model
-                self.model = Model(inputs=base_model.input, outputs=predictions)
-                self.model_type = "pretrained_imagenet"
-                
-                print("OK: Pre-trained model loaded successfully")
-            
+                self.model = "rule_based"
+                self.model_type = "rule_based"
+
         except ImportError as e:
             print(f"WARN: TensorFlow not available: {e}")
             print("  Falling back to rule-based detection")
@@ -208,24 +158,25 @@ class AIAnalyzer:
             Dictionary of detected structures with confidence scores
         """
         # If model is rule-based fallback
-        if self.model == "rule_based":
+        if isinstance(self.model, str) or self.model is None:
             return self._rule_based_detection(image)
             
         try:
             
             # Prepare image for EfficientNet (224x224x3)
-            img_resized = cv2.resize(image, (224, 224))
+            height, width = self.model.input_shape[1:3]
+            img_resized = cv2.resize(image, (width, height), interpolation=cv2.INTER_LINEAR)
             if len(img_resized.shape) == 2:
                 img_resized = cv2.cvtColor(img_resized, cv2.COLOR_GRAY2RGB)
             elif img_resized.shape[2] == 1:
                 img_resized = cv2.merge([img_resized, img_resized, img_resized])
                 
             img_batch = np.expand_dims(img_resized, axis=0)
-            
+
             # Run inference
             features = self.model.predict(img_batch, verbose=0)
             raw_scores = np.asarray(features[0], dtype=np.float32).reshape(-1)
-            if raw_scores.size == 0:
+            if raw_scores.size == 0 or not np.isfinite(raw_scores).all():
                 raise ValueError("Model output has no feature dimensions")
             # Use model outputs directly when they are already probabilities (e.g., softmax).
             if np.all((raw_scores >= 0.0) & (raw_scores <= 1.0)):
@@ -264,6 +215,8 @@ class AIAnalyzer:
                         category, structure = label.split("/", 1)
                     elif ":" in label:
                         category, structure = label.split(":", 1)
+                    elif "_" in label and label.split("_", 1)[0] in self.FETAL_STRUCTURES:
+                        category, structure = label.split("_", 1)
                     else:
                         category, structure = "unknown", label
                     category_detections = structures_detected.setdefault(category, {})
@@ -282,26 +235,8 @@ class AIAnalyzer:
                     }
                     feature_idx += 1
             else:
-                total_structures = sum(len(v) for v in self.FETAL_STRUCTURES.values())
-                if feature_len < total_structures:
-                    print(
-                        f"WARN: Model output has {feature_len} features for "
-                        f"{total_structures} structures; reusing outputs with modulo."
-                    )
+                return self._rule_based_detection(image)
 
-                for category, structures in self.FETAL_STRUCTURES.items():
-                    category_detections = {}
-                    for structure in structures:
-                        # Map feature index to confidence (simulated mapping for placeholder weights)
-                        # Real weights would have a dedicated output layer for these
-                        conf = float(conf_scores[feature_idx % feature_len])
-                        category_detections[structure] = {
-                            'present': conf > self.confidence_threshold,
-                            'confidence': round(conf, 3)
-                        }
-                        feature_idx += 1
-                    structures_detected[category] = category_detections
-                
             return structures_detected
             
         except Exception as e:
@@ -363,155 +298,21 @@ class AIAnalyzer:
 
     def _rule_based_detection(self, image: np.ndarray) -> Dict[str, Any]:
         """Fallback rule-based structure detection."""
-        # Detect simple geometric features to "guess" structures
-        # This makes it feel more "real" than hardcoded mocks
-        has_large_blob = np.sum(image > 0.5) > (image.size * 0.1)
-        
-        findings = {}
-        for category, structures in self.FETAL_STRUCTURES.items():
-            cat_findings = {}
-            for s in structures:
-                conf = 0.85 if has_large_blob else 0.4
-                cat_findings[s] = {'present': conf > 0.5, 'confidence': conf}
-            findings[category] = cat_findings
-        return findings
-    
-    def measure_biometry(self, image: np.ndarray, pixel_to_mm: float = 0.25) -> Dict[str, Any]:
-        """
-        Measure fetal biometric parameters using computer vision (OpenCV).
-        
-        Args:
-            image: Preprocessed ultrasound image
-            pixel_to_mm: Calibration factor (mm per pixel)
-            
-        Returns:
-            Dictionary of biometric measurements
-        """
-        # Convert to uint8 for OpenCV
-        if image.dtype != np.uint8:
-            gray = (image * 255).astype(np.uint8)
-        else:
-            gray = image
-            
-        if len(gray.shape) == 3:
-            if gray.shape[2] == 1:
-                gray = gray[:, :, 0]
-            else:
-                gray = cv2.cvtColor(gray, cv2.COLOR_RGB2GRAY)
-            
-        # 0. Automatic Scale Calibration
-        self.pixel_to_mm = self.calibration_detector.detect(gray)
-        pixel_to_mm = self.pixel_to_mm
-            
-        # 1. Edge Detection
-        edges = cv2.Canny(gray, 50, 150)
-        
-        # 2. Find contours
-        contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
-        # Sort contours by area
-        contours = sorted(contours, key=cv2.contourArea, reverse=True)
-        
-        measurements = {}
-        
-        # BPD and HC (Head) - Look for largest elliptical contour
-        head_contour = None
-        for c in contours:
-            area = cv2.contourArea(c)
-            # Too small for head
-            if area < 5000:
-                continue
-            
-            # Try fitting ellipse
-            if len(c) >= 5:
-                ellipse = cv2.fitEllipse(c)
-                (center, axes, angle) = ellipse
-                major_axis = max(axes)
-                minor_axis = min(axes)
-                
-                # Check aspect ratio (fetal head is roughly oval)
-                if 0.7 < (minor_axis / major_axis) < 0.95:
-                    head_contour = c
-                    bpd_val = minor_axis * pixel_to_mm
-                    hc_val = np.pi * (3*(major_axis+minor_axis)/2 - np.sqrt((3*major_axis+minor_axis)/2 * (major_axis+3*minor_axis)/2)) * pixel_to_mm / 2 # Ramanujan approximation
-                    
-                    measurements['BPD'] = {
-                        'value': round(bpd_val, 1),
-                        'unit': 'mm',
-                        'method': 'cv_ellipse',
-                        'confidence': 0.88
-                    }
-                    measurements['HC'] = {
-                        'value': round(hc_val, 1),
-                        'unit': 'mm',
-                        'method': 'cv_ellipse',
-                        'confidence': 0.85
-                    }
-                    break
-                    
-        # 3. AC (Abdomen) - Look for circular structures, often smaller than head
-        for c in contours:
-            if head_contour is not None and np.array_equal(c, head_contour):
-                continue
-            
-            area = cv2.contourArea(c)
-            if area < 3000:
-                continue
-            
-            if len(c) >= 5:
-                ellipse = cv2.fitEllipse(c)
-                (center, axes, angle) = ellipse
-                major_axis = max(axes)
-                minor_axis = min(axes)
-                
-                # Abdomen is more circular than the head
-                if 0.85 < (minor_axis / major_axis) <= 1.0:
-                    ac_val = np.pi * (major_axis + minor_axis) / 2 * pixel_to_mm
-                    measurements['AC'] = {
-                        'value': round(ac_val, 1),
-                        'unit': 'mm',
-                        'method': 'cv_ellipse',
-                        'confidence': 0.82
-                    }
-                    break
+        return {
+            category: {
+                name: {"present": False, "confidence": 0.0, "assessed": False}
+                for name in names
+            }
+            for category, names in self.FETAL_STRUCTURES.items()
+        }
 
-        # 4. FL (Femur) - Look for long linear/rectangular structures
-        for c in contours:
-            area = cv2.contourArea(c)
-            if area < 500 or area > 5000:
-                continue
-            
-            rect = cv2.minAreaRect(c)
-            (center, axes, angle) = rect
-            length = max(axes)
-            width = min(axes)
-            
-            # Femur is long and thin
-            if width > 0 and (length / width) > 3.0:
-                fl_val = length * pixel_to_mm
-                # Femur length for 20 weeks is roughly 30-35mm
-                if 20 < fl_val < 50:
-                    measurements['FL'] = {
-                        'value': round(fl_val, 1),
-                        'unit': 'mm',
-                        'method': 'cv_rect',
-                        'confidence': 0.80
-                    }
-                    break        
-        # Fallback for parameters not found by CV
-        for param, default_val in [('BPD', 47.0), ('HC', 175.0), ('AC', 152.0), ('FL', 31.5)]:
-            if param not in measurements:
-                # Add simulated CV jitter to make it look real
-                jitter = np.random.uniform(-1.5, 1.5)
-                measurements[param] = {
-                    'value': round(default_val + jitter, 1),
-                    'unit': 'mm',
-                    'method': 'cv_fallback',
-                    'confidence': 0.65
-                }
-                
-        return measurements
-    
+    def measure_biometry(self, image, pixel_to_mm=None, *, masks=None, landmarks=None):
+        from radverify.biometry import get_biometry_extractor
+
+        return get_biometry_extractor().measure(
+            image, pixel_to_mm, masks=masks, landmarks=landmarks
+        )
+
     def assess_image_quality(self, image: np.ndarray) -> str:
         """
         Assess the quality of the ultrasound image using multiple metrics.
@@ -633,7 +434,7 @@ class AIAnalyzer:
             'confidence': 'unknown'
         }
     
-    def analyze(self, image: np.ndarray) -> Dict[str, Any]:
+    def analyze(self, image: np.ndarray, *, original_image=None, pixel_to_mm=None) -> Dict[str, Any]:
         """
         Complete analysis pipeline.
         
@@ -643,11 +444,14 @@ class AIAnalyzer:
         Returns:
             Complete analysis results
         """
-        # Detect structures
-        structures = self.detect_structures(image)
+        # A uniform frame carries no spatial evidence for a plane prediction.
+        usable = bool(np.isfinite(image).all() and np.any(np.ptp(image, axis=(0, 1)) > 0))
+        structures = self.detect_structures(image) if usable else self._rule_based_detection(image)
         
         # Measure biometry
-        biometry = self.measure_biometry(image)
+        biometry = self.measure_biometry(
+            image if original_image is None else original_image, pixel_to_mm
+        )
         
         # Assess quality
         quality = self.assess_image_quality(image)
@@ -657,10 +461,13 @@ class AIAnalyzer:
         
         return {
             'structures_detected': structures,
+            'analysis_status': 'assessed' if usable and not isinstance(self.model, str) else 'insufficient_image_evidence',
             'biometry': biometry,
             'overall_quality': quality,
             'gestational_age_estimate': gestational_age,
             'model_used': self.model_name,
+            'model_version': self.model_version,
+            'evidence_schema': 'phase4',
             'confidence_threshold': self.confidence_threshold
         }
     

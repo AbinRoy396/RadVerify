@@ -68,17 +68,10 @@ Recommendation: {'Minor review suggested' if risk_level == 'low' else 'Comprehen
                 
                 if comp['status'] == 'omission':
                     explanations.append(
-                        f"   The AI detected and measured {param} at {comp['ai_value']} mm, "
-                        f"which is within normal range for mid-trimester gestation. This "
-                        f"measurement was not mentioned in the doctor's report. This could be:"
+                        f"   The image measurement for {param} was {comp['ai_value']} mm. "
+                        "The report contained no matching measurement."
                     )
-                    explanations.append("   - An oversight in documentation")
-                    explanations.append("   - Measurement was taken but not recorded")
-                    explanations.append("   - Different reporting protocol")
-                    explanations.append("")
-                    explanations.append("   Recommendation: Verify measurement was performed and consider")
-                    explanations.append("   adding to final report if confirmed.")
-                
+
                 elif comp['status'] == 'mismatch':
                     explanations.append(
                         f"   The AI measured {param} at {comp['ai_value']} mm, while the "
@@ -95,7 +88,7 @@ Recommendation: {'Minor review suggested' if risk_level == 'low' else 'Comprehen
         
         if not any(comp['status'] in ['omission', 'mismatch', 'overstatement'] 
                   for comp in measurement_comparisons.values()):
-            explanations.append("No significant measurement discrepancies found.")
+            explanations.append("No measurement discrepancies were established from available evidence.")
             explanations.append("")
         
         return "\n".join(explanations)

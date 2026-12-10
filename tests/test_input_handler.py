@@ -70,3 +70,24 @@ def test_load_dicom_success():
     assert image.shape[1] == 128
     assert image.shape[2] == 3
     assert metadata["format"] == "DICOM"
+
+def test_ultrasound_calibration_requires_full_frame_centimetre_region():
+    from pydicom.dataset import Dataset
+    from modules.input_handler import InputHandler
+
+    dicom = Dataset()
+    region = Dataset()
+    region.RegionSpatialFormat = 1
+    region.RegionDataType = 1
+    region.PhysicalUnitsXDirection = 3
+    region.PhysicalUnitsYDirection = 3
+    region.RegionLocationMinX0 = 0
+    region.RegionLocationMinY0 = 0
+    region.RegionLocationMaxX1 = 127
+    region.RegionLocationMaxY1 = 95
+    region.PhysicalDeltaX = 0.02
+    region.PhysicalDeltaY = -0.04
+    dicom.SequenceOfUltrasoundRegions = [region]
+    assert InputHandler._ultrasound_spacing(dicom, (96, 128)) == (0.2, 0.4)
+    region.RegionLocationMaxX1 = 110
+    assert InputHandler._ultrasound_spacing(dicom, (96, 128)) is None
