@@ -27,8 +27,19 @@ def workspace():
     if section=="Research analytics":
         analytics(configure_page=False)
         return
+    try:
+        runtime = request("GET", "/runtime").json()
+        device_label = runtime["gpu_name"] if runtime["inference_device"] == "cuda" else "CPU"
+        st.sidebar.caption(f"Classifier device: {device_label}")
+        st.sidebar.caption(f"Phase 3 checkpoint: {'ready' if runtime['checkpoint_ready'] else 'unavailable'}")
+        st.sidebar.caption("OOD gate: unavailable")
+    except (requests.RequestException, KeyError):
+        runtime = None
+        st.sidebar.warning("Classifier runtime status unavailable.")
     st.title("RadVerify")
     st.caption("Research use only. Clinical verification performance has not been established.")
+    if runtime and not runtime["checkpoint_ready"]:
+        st.warning("The registered Phase 3 checkpoint is missing or failed integrity verification. Classification is unavailable.")
     if section=="About":
         st.write("Experimental models show candidate image evidence. Verification decisions require independently supported measurements and uncertainty.")
         return

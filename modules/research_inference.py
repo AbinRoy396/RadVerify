@@ -27,24 +27,42 @@ def _keras_model(path, spec):
 
 
 def classify(image, device="auto", heatmap=False):
+    if image is None:
+        return {"status":"rejected","reason":"uniform_or_invalid_image"}
+    try:
+        image_array = np.asarray(image)
+    except Exception:
+        return {"status":"rejected","reason":"uniform_or_invalid_image"}
+    if image_array.ndim not in (2, 3) or image_array.size == 0:
+        return {"status":"rejected","reason":"uniform_or_invalid_image"}
+    if image_array.ndim == 3 and image_array.shape[2] not in (1, 3, 4):
+        return {"status":"rejected","reason":"uniform_or_invalid_image"}
+    try:
+        finite = np.isfinite(image_array).all()
+    except TypeError:
+        finite = False
+    if not finite or np.ptp(image_array) == 0:
+        return {"status":"rejected","reason":"uniform_or_invalid_image"}
+
     import torch
     from torchvision.transforms.functional import affine
 
     spec = records()["phase3"]
-    wanted = "cuda" if torch.cuda.is_available() and device != "cpu" else "cpu"
-    if not np.isfinite(image).all() or not np.any(np.ptp(image, axis=(0, 1)) > 0):
-        return {"status":"rejected","reason":"uniform_or_invalid_image"}
+    cuda_available = torch.cuda.is_available()
+    wanted = "cuda" if cuda_available and device != "cpu" else "cpu"
+    fallback_reason = "cuda_unavailable" if device == "cuda" and not cuda_available else None
     with MODELS.lock:
         start = perf_counter()
         model = MODELS.get("phase3", _torch_model)
         checkpoint_ms = (perf_counter()-start)*1000
         size = spec["input_resolution"]
-        frame = Image.fromarray(image).convert("L").resize((size,size),Image.Resampling.BILINEAR)
+        frame = Image.fromarray(image_array).convert("L").resize((size,size),Image.Resampling.BILINEAR)
         pixels = torch.from_numpy(np.array(frame)).float()[None,None].expand(1,3,-1,-1)/255
+        views = torch.cat([pixels, affine(pixels,0,[-3,0],1,[0,0]),
+                           affine(pixels,0,[3,0],1,[0,0])])
         mean = torch.tensor([.485,.456,.406])[None,:,None,None]
         sd = torch.tensor([.229,.224,.225])[None,:,None,None]
-        pixels = (pixels-mean)/sd
-        batch = torch.cat([pixels, affine(pixels,0,[-3,0],1,[0,0]), affine(pixels,0,[3,0],1,[0,0])])
+        batch = (views-mean)/sd
         def infer(target):
             model.to(target)
             if target=="cuda":
@@ -68,6 +86,7 @@ def classify(image, device="auto", heatmap=False):
                 raise
             wanted = "cpu"
             retry_cpu = True
+            fallback_reason = "cuda_out_of_memory"
         if retry_cpu:
             model.to("cpu")
             torch.cuda.empty_cache()
@@ -75,9 +94,12 @@ def classify(image, device="auto", heatmap=False):
         result={"status":"research_only","label":spec["classes"][index],"confidence":float(prob[index]),
                 "probabilities":dict(zip(spec["classes"],prob.tolist())),
                 "model_sha256":spec["sha256"],"device":wanted,
+                "requested_device":device,
                 "checkpoint_access_ms":round(checkpoint_ms,2),
                 "latency_ms":round((perf_counter()-start)*1000,2),
                 "peak_cuda_allocated_mib":torch.cuda.max_memory_allocated()/2**20 if wanted=="cuda" else None}
+        if fallback_reason:
+            result["device_fallback_reason"] = fallback_reason
         if attention is not None and attention.max()>0:
             attention=cv2.resize(attention/attention.max(),(image.shape[1],image.shape[0]))
             result["grad_cam"]=cv2.applyColorMap(np.uint8(attention*255),cv2.COLORMAP_VIRIDIS)[:,:,::-1]

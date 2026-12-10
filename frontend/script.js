@@ -1,37 +1,14 @@
 (() => {
   const state = {
-    role: "Radiologist",
-    user: { name: "RAVEN Operator", title: "Clinical Reviewer" },
     page: "upload",
     scanFile: null,
-    scanPreview: "",
     reportText: "",
     result: null,
-    exportConfig: { heatmap: true, summary: true, narrative: true, discrepancy: true },
-    resolution: {},
-    history: [
-      {
-        id: "SCN-9021",
-        type: "Chest PA/Lateral X-Ray",
-        patient: "PAT-7728-B",
-        timestamp: "Oct 24, 10:45 AM",
-        status: "verified",
-      },
-      {
-        id: "SCN-8842",
-        type: "Abdominal Ultrasound",
-        patient: "PAT-9102-X",
-        timestamp: "Oct 24, 09:12 AM",
-        status: "discrepancy",
-      },
-      {
-        id: "SCN-8811",
-        type: "Lumbar Spine MRI",
-        patient: "PAT-1142-D",
-        timestamp: "Oct 23, 04:55 PM",
-        status: "processing",
-      },
-    ],
+    history: [],
+    key: "",
+    runtime: null,
+    busy: false,
+
   };
 
   const NAV = [
@@ -44,6 +21,13 @@
   ];
 
   const $ = (id) => document.getElementById(id);
+  const ICONS = {
+    add: "+", analytics: "▥", biotech: "⌕", check_circle: "✓", close: "×",
+    dashboard: "▦", fact_check: "✓", help_center: "?", history: "↶",
+    insights: "▤", menu: "☰", monitoring: "◉", picture_as_pdf: "▤",
+    receipt_long: "▤", rule_settings: "☷", science: "⚗", settings: "⚙",
+    tune: "≡", workspace_premium: "★", emoji_events: "★",
+  };
 
   function getSidebar() {
     return document.querySelector(".sidebar");
@@ -110,7 +94,7 @@
 
   // Reusable UI components (HTML factories)
   function uiIcon(name) {
-    return `<span class="material-symbols-outlined" aria-hidden="true">${esc(name)}</span>`;
+    return `<span class="material-symbols-outlined" aria-hidden="true">${ICONS[name] || "•"}</span>`;
   }
 
   function uiButton({ label, variant = "default", icon, id, disabled = false, extraClass = "" }) {
@@ -199,8 +183,8 @@
       el?.addEventListener("click", () => {
         if (["analysis", "discrepancy", "export"].includes(n.key) && !state.result) {
           openModal({
-            title: "Demo Navigation",
-            bodyHTML: `<p class="small">Run a demo analysis first from <b>Dashboard</b> to populate this screen.</p>`,
+            title: "Analysis required",
+            bodyHTML: `<p class="small">Run an analysis first from <b>Dashboard</b> to populate this screen.</p>`,
             footerHTML: uiButton({ label: "Got it", variant: "primary", id: "modalOk" }),
           });
           $("modalOk")?.addEventListener("click", closeModal);
@@ -213,6 +197,7 @@
 
   function setPage(pageKey) {
     state.page = pageKey;
+    if (isMobile()) showSidebar(false);
     renderNav();
 
     const meta = NAV.find((n) => n.key === pageKey);
@@ -227,67 +212,128 @@
     else renderHelp();
   }
 
-  function mockRunAnalysis() {
-    state.result = {
-      agreement: 0.78,
-      risk: "HIGH",
-      study: "DOE, JOHN | 45Y | Chest X-Ray (PA View)",
-      studyId: "88291-XA",
-      timestamp: "OCT 24, 2023 09:42 AM",
-      findings: [
-        {
-          name: "Cardiomegaly",
-          confidence: 0.98,
-          rationale:
-            "Transverse heart diameter exceeds 50% of thoracic diameter. Likely indicative of underlying CHF.",
-          severity: "active",
-        },
-        {
-          name: "Pleural Effusion",
-          confidence: 0.82,
-          rationale: "Blunting of the right costophrenic angle suggesting mild fluid accumulation.",
-          severity: "neutral",
-        },
-        {
-          name: "Pulmonary Nodule",
-          confidence: 0.22,
-          rationale: "Shadow in upper left lobe; likely vessel end-on or artifact.",
-          severity: "low",
-        },
-      ],
-      reportHTML: `
-        <p>
-          Lungs are clear bilaterally without focal consolidation.
-          <span class="hl-bad" title="AI detected Cardiomegaly (98% confidence)">The cardiomediastinal silhouette is within normal limits.</span>
-          The pulmonary vasculature is not congested.
-        </p>
-        <p>
-          No evidence of pneumothorax is seen.
-          <span class="hl-warn" title="Potential Omission: AI detected mild blunting of right costophrenic angle">Bony structures and soft tissues are unremarkable.</span>
-        </p>
-        <p style="opacity:0.75; font-style: italic;">
-          IMPRESSION: No acute cardiopulmonary abnormality.
-        </p>
-      `,
-      discrepancyText:
-        "The human report indicates a \"normal\" heart size, but Stitch Analysis detects a cardiothoracic ratio of 0.58, which constitutes cardiomegaly.",
-      queue: [
-        { key: "Cardiomegaly", category: "Cardiac", status: "mismatch" },
-        { key: "Pleural Effusion", category: "Pleura", status: "omission" },
-      ],
-    };
+  const evidenceLabels = {
+    verified: "Verified", discrepancy_detected: "Discrepancy detected",
+    uncertain: "Uncertain", unverifiable: "Unverifiable",
+  };
 
-    setStatusPill("bad");
+  async function request(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: { "X-API-Key": state.key },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const messages = { 401: "Invalid local API key.", 403: "Invalid or missing local API key.",
+        404: "This analysis is unavailable or has expired.", 503: "The local API is unavailable." };
+      throw new Error(messages[response.status] || body.error?.message || body.detail?.message ||
+        (response.status === 415 ? "Unsupported image or file signature." : `Request failed (${response.status}).`));
+    }
+    return response;
+  }
+
+  async function connect() {
+    const runtime = await (await request("/runtime")).json();
+    state.runtime = runtime;
+    $("userRole").textContent = "Local Research Operator";
+    $("backendStatus").textContent = runtime.checkpoint_ready
+      ? `${runtime.active_model} / ${runtime.inference_device.toUpperCase()} / ready`
+      : "Phase 3 checkpoint unavailable";
+  }
+
+  function present(id, data, report = "", retainedId = null) {
+    const classification = data.research?.classification;
+    const hc = data.research?.hc;
+    const queue = Object.entries(data.verification_results?.measurement_comparisons || {}).map(([key, item]) => ({
+      key, status: evidenceLabels[item.finding_status] || "Unverifiable",
+      category: item.reason?.replaceAll("_", " ") || "Evidence unavailable",
+      report: item.doctor_value,
+    }));
+    const findings = [{
+      name: classification?.label?.replaceAll("_", " ") || "Phase 3 classification unavailable",
+      confidence: classification?.confidence,
+      rationale: classification?.status === "research_only"
+        ? `Experimental Phase 3 classification / ${classification.device.toUpperCase()}`
+        : (classification?.reason || "No experimental classification saved").replaceAll("_", " "),
+    }, {
+      name: "Experimental head circumference",
+      rationale: hc?.estimate_mm != null
+        ? `${hc.estimate_mm} mm, interval ${hc.interval_mm.map(value => value.toFixed(1)).join(" to ")} mm, research only`
+        : "Unavailable: " + (hc?.reason || "No experimental measurement saved").replaceAll("_", " "),
+    }, {
+      name: "OOD gate unavailable",
+      rationale: "Phase 3 has no compatible validated OOD gate.",
+    }];
+    state.result = {
+      id, retainedId, study: "Fetal ultrasound research analysis", studyId: id || String(retainedId),
+      timestamp: data.created_at || "", findings, queue,
+      reportHTML: `<p style="white-space:pre-wrap">${esc(report || data.doctor_findings?.raw_text || "")}</p>`,
+      discrepancyText: "Experimental evidence does not authorize definitive verification.",
+      image: data.enhanced_png_base64,
+      overlay: hc?.overlay_png_base64 || classification?.grad_cam_png_base64,
+    };
+  }
+
+  async function runAnalysis() {
+    if (state.busy) return;
+    state.busy = true;
+    const status = $("analysisMessage");
+    const button = $("startBtn");
+    const scan = state.scanFile;
+    const report = state.reportText;
+    button.disabled = true;
+    status.textContent = "Checking local backend...";
+    try {
+      if (!state.key) throw new Error("Connect with the local API key first.");
+      await connect();
+      const form = new FormData();
+      form.append("scan", scan);
+      form.append("report", report);
+      form.append("research_mode", String($("researchMode").checked));
+      form.append("plane_reviewed", String($("planeReviewed").checked));
+      const { job_id: id } = await (await request("/verify-async", { method: "POST", body: form })).json();
+      for (;;) {
+        const job = await (await request(`/verify-async/${encodeURIComponent(id)}`)).json();
+        status.textContent = `Analysis ${job.status}`;
+        if (job.status === "failed") throw new Error(job.error?.replaceAll("_", " ") || "Analysis failed.");
+        if (job.status === "completed") {
+          present(id, job.result, report, job.result.case_id);
+          state.history.unshift({ id, retainedId: job.result.case_id, timestamp: job.result.created_at, type: "Ultrasound", status: "Completed" });
+          setPage("analysis");
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+    } catch (error) {
+      const detail = error instanceof TypeError ? "Local API unreachable. Start the backend and reload." : error.message;
+      status.textContent = detail;
+      if (!status.isConnected) $("backendStatus").textContent = detail;
+    } finally {
+      state.busy = false;
+      button.disabled = false;
+    }
+  }
+
+  async function openCase(row) {
+    try {
+      const path = row.id ? `/verify-async/${encodeURIComponent(row.id)}` : `/case/${row.retainedId}`;
+      const response = await (await request(path)).json();
+      present(row.id, row.id ? response.result : response, "", row.retainedId);
+      setPage("analysis");
+    } catch (error) {
+      $("backendStatus").textContent = error.message;
+    }
   }
 
   function renderUpload() {
-    setStatusPill(state.result ? "bad" : null);
+    setStatusPill(null);
 
     const view = $("view");
     view.innerHTML = `
       <div style="max-width:720px;">
         <h1 class="h1 hero-title">Verify New Medical Scans</h1>
-        <div class="hero-sub">Pair medical imagery with human-written reports for high-precision cross-validation.</div>
+        <div class="hero-sub">Pair medical imagery with human-written reports for local research evidence comparison.</div>
       </div>
 
       <div class="grid grid--2" style="margin-top: 18px;">
@@ -296,7 +342,7 @@
           <label class="dropzone" for="scanInput">
             <div class="dropzone__icon">${uiIcon("upload_file")}</div>
             <div class="dropzone__title">Drag & drop files here</div>
-            <div class="dropzone__sub">Support for DICOM, JPEG, PNG (demo only)</div>
+            <div class="dropzone__sub">Support for DICOM, JPEG, PNG and TIFF up to 20 MiB</div>
             <div class="dropzone__chips">
               <span class="chip">DICOM</span>
               <span class="chip">JPEG</span>
@@ -305,18 +351,22 @@
             </div>
             <div id="scanName" class="small" style="margin-top: 12px;"></div>
           </label>
-          <input id="scanInput" type="file" accept="image/*" hidden />
+          <input id="scanInput" type="file" accept=".dcm,.dicom,.png,.jpg,.jpeg,.bmp,.tif,.tiff" hidden />
         </div>
 
         <div class="field">
           <div class="label">${uiIcon("subject")} 2. Human-Written Radiology Report</div>
-          <textarea id="reportInput" class="textarea" placeholder="Paste the official radiology report text here. Be sure to include patient ID and clinical indications..."></textarea>
+          <label class="small">Upload report text <input id="reportFile" type="file" accept=".txt,text/plain"></label>
+          <textarea id="reportInput" class="textarea" placeholder="Paste a de-identified radiology report. Do not include names, dates of birth, record numbers, or other identifying details."></textarea>
         </div>
       </div>
 
+      <div class="small"><label><input id="researchMode" type="checkbox" checked> Experimental inference</label>
+        <label><input id="planeReviewed" type="checkbox"> Head plane reviewed for research HC</label></div>
+      <p id="analysisMessage" class="small" role="status">Research use only. Compatible Phase 3 OOD gate unavailable.</p>
       <div class="action-bar" style="margin-top: 16px;">
         <div class="action-bar__left">${uiIcon("info")}<p>Ensure all patient identifiers are redacted if required by local policy.</p></div>
-        ${uiButton({ label: "Start Demo Analysis", variant: "primary", icon: "bolt", id: "startBtn", disabled: true })}
+        ${uiButton({ label: "Start Analysis", variant: "primary", icon: "bolt", id: "startBtn", disabled: true })}
       </div>
 
       <div style="margin-top: 20px; display:flex; align-items:center; justify-content:space-between; gap: 10px;">
@@ -331,7 +381,7 @@
               <thead>
                 <tr>
                   <th>Scan ID / Type</th>
-                  <th>Patient Ref</th>
+                  <th>Scope</th>
                   <th>Timestamp</th>
                   <th>Verification Status</th>
                   <th>Actions</th>
@@ -355,7 +405,7 @@
                             </div>
                           </div>
                         </td>
-                        <td style="font-weight:700;">${esc(r.patient)}</td>
+                        <td style="font-weight:700;">Research</td>
                         <td style="color: var(--muted);">${esc(r.timestamp)}</td>
                         <td>${uiBadge(r.status)}</td>
                         <td>${uiButton({ label: action, variant: "ghost", id: `act-${esc(r.id)}` })}</td>
@@ -376,68 +426,43 @@
 
     function syncStartEnabled() {
       state.reportText = reportInput.value;
-      startBtn.disabled = !(state.scanFile && state.reportText.trim());
+      startBtn.disabled = state.busy || !(state.scanFile && state.reportText.trim());
     }
 
-    scanInput.addEventListener("change", (e) => {
-      state.scanFile = e.target.files?.[0] || null;
-      $("scanName").textContent = state.scanFile ? `Selected: ${state.scanFile.name}` : "";
-
-      if (state.scanFile) {
-        const fr = new FileReader();
-        fr.onload = (ev) => {
-          state.scanPreview = String(ev.target?.result || "");
-        };
-        fr.readAsDataURL(state.scanFile);
+    function selectFile(file) {
+      state.scanFile = file || null;
+      $("scanName").textContent = file ? `Selected: ${file.name}` : "";
+      syncStartEnabled();
+    }
+    scanInput.addEventListener("change", () => selectFile(scanInput.files?.[0]));
+    const dropzone = scanInput.previousElementSibling;
+    dropzone.addEventListener("dragover", event => event.preventDefault());
+    dropzone.addEventListener("drop", event => {
+      event.preventDefault();
+      selectFile(event.dataTransfer.files[0]);
+    });
+    $("reportFile").addEventListener("change", async event => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (file.size > 200000) {
+        $("analysisMessage").textContent = "Report text file is too large.";
+        return;
       }
-
+      reportInput.value = await file.text();
       syncStartEnabled();
     });
-
+    reportInput.value = state.reportText;
     reportInput.addEventListener("input", syncStartEnabled);
-
-    $("startBtn").addEventListener("click", () => {
-      openModal({
-        title: "Processing (Demo)",
-        bodyHTML: `<p class="small">This is a frontend-only demo. We'll simulate AI inference and show the Analysis Workspace.</p>`,
-        footerHTML: `${uiButton({ label: "Cancel", id: "cancelProc" })}${uiButton({
-          label: "Continue",
-          variant: "primary",
-          id: "doProc",
-        })}`,
-      });
-
-      $("cancelProc").addEventListener("click", closeModal);
-      $("doProc").addEventListener("click", () => {
-        closeModal();
-        mockRunAnalysis();
-        setPage("analysis");
-      });
-    });
-
+    $("scanName").textContent = state.scanFile ? `Selected: ${state.scanFile.name}` : "";
+    syncStartEnabled();
+    $("startBtn").addEventListener("click", runAnalysis);
     $("goHistory").addEventListener("click", () => setPage("history"));
-
-    state.history.slice(0, 3).forEach((r) => {
-      $("act-" + r.id)?.addEventListener("click", () => {
-        if (r.status === "processing") {
-          openModal({
-            title: "Processing",
-            bodyHTML: `<p class="small">This case is marked as <b>Processing</b> in the demo table.</p>`,
-            footerHTML: uiButton({ label: "Close", variant: "primary", id: "closeWait" }),
-          });
-          $("closeWait")?.addEventListener("click", closeModal);
-          return;
-        }
-
-        mockRunAnalysis();
-        setPage("analysis");
-      });
-    });
+    state.history.slice(0, 3).forEach(row => $("act-" + row.id)?.addEventListener("click", () => openCase(row)));
   }
 
   function renderAnalysis() {
     if (!state.result) {
-      $("view").innerHTML = `<p class="small">No demo result yet. Go to Dashboard and run a demo analysis.</p>`;
+      $("view").innerHTML = `<p class="small">No analysis yet. Go to Dashboard to submit a research case.</p>`;
       return;
     }
 
@@ -448,11 +473,11 @@
         <div class="workspace__bar">
           <div class="workspace__meta">
             <div class="workspace__title">${esc(r.study)}</div>
-            <div class="workspace__sub">STUDY ID: ${esc(r.studyId)} · ${esc(r.timestamp)} · <span style="color: rgba(20, 143, 184, 1);">STAT</span></div>
+            <div class="workspace__sub">STUDY ID: ${esc(r.studyId)} · ${esc(r.timestamp)} · <span style="color: rgba(20, 143, 184, 1);">RESEARCH</span></div>
           </div>
           <div style="display:flex; gap: 10px; flex-wrap:wrap;">
             ${uiButton({ label: "Compare Previous", icon: "history", id: "comparePrev" })}
-            ${uiButton({ label: "Verify Study", variant: "primary", icon: "check_circle", id: "verifyStudy" })}
+            ${uiButton({ label: "Review Evidence", variant: "primary", icon: "check_circle", id: "verifyStudy" })}
           </div>
         </div>
 
@@ -466,18 +491,15 @@
               ${uiButton({ label: "AI Overlay", variant: "primary", icon: "visibility", id: "toggleOverlay", extraClass: "" })}
             </div>
 
-            ${state.scanPreview ? `<img class="viewer__img" alt="Uploaded scan preview" src="${esc(state.scanPreview)}" />` : `<img class="viewer__img" alt="Demo diagnostic scan" src="https://lh3.googleusercontent.com/aida-public/AB6AXuD57tZCNaKTyMhcARHi_e-_h-n7kbEwkDiu0bPOhG77MnZk9-Grvq1m0lT1ibcLZrbmk84D_B0As5R3nMwHzzNmBNqB40E0o9u_T49Cjw2KN9nPWd2dBribnY_2lgYQsbde1AKX4Y8NnbtkxyGjc997jLmqBRPTBz7TiVNZIuyjmnY2Le6GUrz5UVhDi_a-pN8lc9vGjkcEsJIONcykPB4qNQF1zdKqQ2UVYPH2WRgXlHtrx0lAe9o0sUJ3AcKDswdk7rd-07p_FxI" />`}
+            ${r.image ? `<img class="viewer__img" alt="Processed ultrasound scan" src="data:image/png;base64,${esc(r.image)}" />` : `<div class="viewer__img viewer__img--empty" role="img" aria-label="No scan uploaded">Upload a de-identified frame to preview it.</div>`}
 
-            <div id="overlayBox" class="viewer__overlay" aria-hidden="true">
-              <div class="viewer__overlay-label">Cardiomegaly Area</div>
-            </div>
-            <div id="overlayPulse" class="viewer__pulse" aria-hidden="true"></div>
+            ${r.overlay ? `<img id="overlayBox" class="viewer__img" alt="Experimental image evidence" src="data:image/png;base64,${esc(r.overlay)}" hidden>` : ""}
           </div>
 
           <div class="findings">
             <div class="findings__header">
               <div class="findings__title">AI Findings</div>
-              <div class="findings__ver">v2.4.1</div>
+              <div class="findings__ver">Research only</div>
             </div>
             <div class="findings__list">
               ${r.findings
@@ -488,7 +510,7 @@
                     <div class="${cls}">
                       <div class="finding-card__top">
                         <div class="finding-card__name">${esc(f.name)}</div>
-                        <div class="finding-card__conf">${Math.round(f.confidence * 100)}% CONF.</div>
+                        <div class="finding-card__conf">${f.confidence == null ? "" : `${Math.round(f.confidence * 100)}% CONF.`}</div>
                       </div>
                       <div class="finding-card__text">${esc(f.rationale)}</div>
                     </div>
@@ -527,7 +549,7 @@
               </div>
               <div class="footer-actions">
                 ${uiButton({ label: "Flag for Review", id: "flag" })}
-                ${uiButton({ label: "Sync & Approve", variant: "primary", id: "approve" })}
+                ${uiButton({ label: "Export Results", variant: "primary", id: "approve" })}
               </div>
             </div>
           </div>
@@ -535,286 +557,83 @@
       </div>
     `;
 
-    const overlayOn = { value: true };
-    function setOverlay(v) {
-      overlayOn.value = v;
-      $("overlayBox").style.display = v ? "block" : "none";
-      $("overlayPulse").style.display = v ? "block" : "none";
-      $("toggleOverlay").textContent = v ? "AI Overlay" : "Overlay Off";
+    $("toggleOverlay").disabled = !r.overlay;
+    $("toggleOverlay").addEventListener("click", () => {
+      const overlay = $("overlayBox");
+      overlay.hidden = !overlay.hidden;
+    });
+    for (const button of document.querySelectorAll(".viewer__tools .icon-btn, .workspace__footer .icon-btn")) {
+      button.disabled = true;
+      button.title = "Unavailable in the research workspace";
     }
-
-    setOverlay(true);
-
-    $("toggleOverlay").addEventListener("click", () => setOverlay(!overlayOn.value));
-
-    $("overrideAI").addEventListener("click", () => {
-      openModal({
-        title: "Override AI (Demo)",
-        bodyHTML: `<p class="small">In a real product, this would log an override decision. In this demo, it just updates the status pill.</p>`,
-        footerHTML: `${uiButton({ label: "Cancel", id: "ovCancel" })}${uiButton({
-          label: "Override",
-          variant: "danger",
-          id: "ovOk",
-        })}`,
-      });
-      $("ovCancel").addEventListener("click", closeModal);
-      $("ovOk").addEventListener("click", () => {
-        setStatusPill("warn");
-        closeModal();
-      });
-    });
-
-    $("reviseReport").addEventListener("click", () => {
-      openModal({
-        title: "Revise Report (Demo)",
-        bodyHTML: `<textarea id="reviseText" class="textarea" style="min-height: 220px;" placeholder="Write a revised narrative...">${esc(
-          state.reportText ||
-            "Lungs are clear bilaterally without focal consolidation. The cardiomediastinal silhouette is within normal limits."
-        )}</textarea>`,
-        footerHTML: `${uiButton({ label: "Cancel", id: "revCancel" })}${uiButton({
-          label: "Save",
-          variant: "primary",
-          id: "revSave",
-        })}`,
-      });
-
-      $("revCancel").addEventListener("click", closeModal);
-      $("revSave").addEventListener("click", () => {
-        state.reportText = $("reviseText").value;
-        closeModal();
-      });
-    });
-
-    $("comparePrev").addEventListener("click", () => {
-      openModal({
-        title: "Compare Previous",
-        bodyHTML: `<p class="small">This is a visual-only placeholder action (no backend integration).</p>`,
-        footerHTML: uiButton({ label: "Close", variant: "primary", id: "cmpClose" }),
-      });
-      $("cmpClose").addEventListener("click", closeModal);
-    });
-
+    for (const id of ["overrideAI", "reviseReport", "flag"]) $(id).disabled = true;
+    $("comparePrev").addEventListener("click", () => setPage("history"));
     $("verifyStudy").addEventListener("click", () => setPage("discrepancy"));
-
-    $("flag").addEventListener("click", () => {
-      openModal({
-        title: "Flag for Review",
-        bodyHTML: `<p class="small">Flagging is simulated in demo mode.</p>`,
-        footerHTML: uiButton({ label: "OK", variant: "primary", id: "flagOk" }),
-      });
-      $("flagOk").addEventListener("click", closeModal);
-    });
-
     $("approve").addEventListener("click", () => setPage("export"));
   }
 
   function renderDiscrepancy() {
-    if (!state.result) {
-      $("view").innerHTML = `<p class="small">No demo result yet. Go to Dashboard and run a demo analysis.</p>`;
-      return;
-    }
-
-    const q = state.result.queue;
-
-    $("view").innerHTML = `
-      <div style="display:flex; flex-direction:column; gap: 14px;">
-        <h1 class="h1" style="font-size: 28px;">Discrepancy Resolution Workspace</h1>
-        <div class="small">Resolve each discrepancy before final export.</div>
-
-        ${uiCard({
-          bodyHTML: `
-            <div class="table-wrap">
-              <table class="table" aria-label="Resolution queue">
-                <thead>
-                  <tr>
-                    <th>Finding</th>
-                    <th>Category</th>
-                    <th>Status</th>
-                    <th>Resolution</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${q
-                    .map((item, idx) => {
-                      return `
-                        <tr>
-                          <td style="font-weight: 900;">${esc(item.key)}</td>
-                          <td>${esc(item.category)}</td>
-                          <td style="text-transform:uppercase; letter-spacing:0.12em; font-size: 11px; font-weight: 900;">${esc(
-                            item.status
-                          )}</td>
-                          <td>
-                            <select class="input" style="padding: 10px;" data-ridx="${idx}">
-                              <option value="accept">Accept AI</option>
-                              <option value="dismiss">Dismiss</option>
-                              <option value="modify">Modify</option>
-                            </select>
-                          </td>
-                        </tr>
-                      `;
-                    })
-                    .join("")}
-                </tbody>
-              </table>
-            </div>
-          `,
-        })}
-
-        <div style="display:flex; justify-content:flex-end; gap: 10px; flex-wrap:wrap;">
-          ${uiButton({ label: "Back", id: "backToAnalysis" })}
-          ${uiButton({ label: "Save & Continue Export", variant: "primary", id: "toExport" })}
-        </div>
-      </div>
-    `;
-
-    document.querySelectorAll("select[data-ridx]").forEach((sel) => {
-      sel.addEventListener("change", () => {
-        state.resolution[sel.getAttribute("data-ridx")] = sel.value;
-      });
-    });
-
-    $("backToAnalysis").addEventListener("click", () => setPage("analysis"));
-    $("toExport").addEventListener("click", () => {
-      openExportConfig();
-    });
-  }
-
-  function openExportConfig() {
-    openModal({
-      title: "Report Export Configuration",
-      bodyHTML: `
-        <div class="form-row">
-          <label style="display:flex; align-items:center; gap: 10px;"><input id="expHeatmap" type="checkbox" ${state.exportConfig.heatmap ? "checked" : ""} /> Include heatmap overlay</label>
-          <label style="display:flex; align-items:center; gap: 10px;"><input id="expSummary" type="checkbox" ${state.exportConfig.summary ? "checked" : ""} /> Include AI summary</label>
-          <label style="display:flex; align-items:center; gap: 10px;"><input id="expNarrative" type="checkbox" ${state.exportConfig.narrative ? "checked" : ""} /> Include narrative</label>
-          <label style="display:flex; align-items:center; gap: 10px;"><input id="expDiscrepancy" type="checkbox" ${state.exportConfig.discrepancy ? "checked" : ""} /> Include discrepancy log</label>
-        </div>
-        <div class="small" style="margin-top: 12px;">Demo only: Generates a local JSON file.</div>
-      `,
-      footerHTML: `${uiButton({ label: "Cancel", id: "expCancel" })}${uiButton({
-        label: "Generate Final Export",
-        variant: "primary",
-        id: "expGo",
-      })}`,
-    });
-
-    $("expCancel").addEventListener("click", closeModal);
-    $("expGo").addEventListener("click", () => {
-      state.exportConfig = {
-        heatmap: $("expHeatmap").checked,
-        summary: $("expSummary").checked,
-        narrative: $("expNarrative").checked,
-        discrepancy: $("expDiscrepancy").checked,
-      };
-
-      closeModal();
-      setPage("export");
-    });
+    $("view").innerHTML = `<h1 class="h1">Verification Evidence</h1>${uiCard({bodyHTML:
+      state.result ? `<div class="table-wrap"><table class="table"><thead><tr><th>Finding</th><th>Report (mm)</th><th>Status</th><th>Reason</th></tr></thead>
+      <tbody>${state.result.queue.map(row => `<tr><td>${esc(row.key)}</td><td>${esc(row.report ?? "Unavailable")}</td>
+      <td>${esc(row.status)}</td><td>${esc(row.category)}</td></tr>`).join("")}</tbody></table></div>` :
+      '<p class="small">No analysis yet.</p>'})}`;
   }
 
   function renderExport() {
-    if (!state.result) {
-      $("view").innerHTML = `<p class="small">No demo result yet. Go to Dashboard and run a demo analysis.</p>`;
-      return;
-    }
-
-    $("view").innerHTML = `
-      <div style="max-width: 920px; margin: 0 auto;">
-        ${uiCard({
-          bodyHTML: `
-            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap: 12px; flex-wrap:wrap;">
-              <div>
-                <h1 class="h1" style="font-size: 26px; margin: 0;">Final Exported PDF Layout</h1>
-                <div class="small" style="margin-top: 6px;">Generated document preview for archive and compliance (static demo).</div>
-              </div>
-              ${uiButton({ label: "Download JSON Bundle", variant: "primary", id: "download" })}
-            </div>
-
-            <div style="margin-top: 18px; display:grid; grid-template-columns: 1fr; gap: 10px;">
-              <div><b>Study:</b> ${esc(state.result.study)}</div>
-              <div><b>Generated at:</b> ${esc(new Date().toLocaleString())}</div>
-              <div><b>Export options:</b> <span style="font-family: var(--mono); font-size: 12px;">${esc(
-                JSON.stringify(state.exportConfig)
-              )}</span></div>
-              <div><b>Resolution:</b> <span style="font-family: var(--mono); font-size: 12px;">${esc(
-                JSON.stringify(state.resolution)
-              )}</span></div>
-              <div><b>Comparison summary:</b> ${esc(state.result.discrepancyText)}</div>
-            </div>
-          `,
-        })}
-      </div>
-    `;
-
-    $("download").addEventListener("click", () => {
-      const payload = {
-        exportConfig: state.exportConfig,
-        resolution: state.resolution,
-        result: state.result,
-      };
-
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
-      a.download = `stitch_demo_export_${Date.now()}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-
-      state.history.unshift({
-        id: "EXPORT-" + String(Date.now()).slice(-5),
-        type: "Export Bundle",
-        patient: "EXPORT",
-        timestamp: new Date().toLocaleString(),
-        status: "verified",
+    $("view").innerHTML = `<h1 class="h1">Final Export</h1>${uiCard({bodyHTML:
+      `<p class="small">Local research exports omit the raw input report and image by default.</p>
+      ${uiButton({label:"Download JSON", id:"downloadJson", disabled:!state.result?.id})}
+      ${uiButton({label:"Download PDF", id:"downloadPdf", disabled:!state.result?.id, variant:"primary"})}
+      <p class="small" id="exportMessage" role="status"></p>`})}`;
+    for (const kind of ["Json", "Pdf"]) {
+      $("download" + kind).addEventListener("click", async () => {
+        try {
+          const response = await request(`/verify-async/${encodeURIComponent(state.result.id)}/export/${kind.toLowerCase()}`);
+          const url = URL.createObjectURL(await response.blob());
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "radverify." + kind.toLowerCase();
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          $("exportMessage").textContent = error.message;
+        }
       });
-    });
+    }
   }
 
-  function renderHistory() {
-    $("view").innerHTML = `
-      <div style="margin-bottom: 18px;">
-        <h1 class="h1" style="font-size: 30px;">History & Archive</h1>
-        <div class="small" style="margin-top: 6px;">Comprehensive audit log of all demo verifications.</div>
-      </div>
-
-      ${uiCard({
-        bodyHTML: `
-          <div class="table-wrap">
-            <table class="table" aria-label="History">
-              <thead>
-                <tr>
-                  <th>Case ID</th>
-                  <th>Patient</th>
-                  <th>Timestamp</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${state.history
-                  .map((r) => {
-                    return `
-                      <tr>
-                        <td style="font-family: var(--mono); font-weight: 800;">${esc(r.id)}</td>
-                        <td>${esc(r.patient)}</td>
-                        <td style="color: var(--muted);">${esc(r.timestamp)}</td>
-                        <td>${uiBadge(r.status)}</td>
-                        <td>${uiButton({ label: "Open", variant: "ghost", id: `h-${esc(r.id)}` })}</td>
-                      </tr>
-                    `;
-                  })
-                  .join("")}
-              </tbody>
-            </table>
-          </div>
-        `,
-      })}
-    `;
-
-    state.history.forEach((r) => {
-      $("h-" + r.id)?.addEventListener("click", () => {
-        mockRunAnalysis();
-        setPage("analysis");
+  async function renderHistory() {
+    $("view").innerHTML = '<h1 class="h1">History &amp; Archive</h1><p class="small" id="historyMessage" role="status">Loading local history...</p><div id="historyList"></div>';
+    const message = $("historyMessage");
+    let retained = [];
+    try {
+      if (state.key) retained = await (await request("/history")).json();
+      message.textContent = state.key ? "Session analyses and locally retained cases" : "Connect with the local API key.";
+    } catch (error) {
+      message.textContent = error.message;
+    }
+    if (!message.isConnected) return;
+    const rows = [...state.history, ...retained.filter(row => !state.history.some(session => session.retainedId === row.id))
+      .map(row => ({ retainedId: row.id, timestamp: row.created_at }))];
+    $("historyList").innerHTML = uiCard({bodyHTML:`<div class="table-wrap"><table class="table"><thead><tr><th>Case</th><th>Timestamp</th><th>Actions</th></tr></thead>
+      <tbody>${rows.map((row, index) => `<tr><td>${esc(row.id || row.retainedId)}</td><td>${esc(row.timestamp)}</td>
+      <td>${uiButton({label:"Open", id:`openCase-${index}`})} ${uiButton({label:"Delete", id:`deleteCase-${index}`})}</td></tr>`).join("")}</tbody></table></div>
+      ${rows.length ? "" : '<p class="small">No analyses available.</p>'}`});
+    rows.forEach((row, index) => {
+      $("openCase-" + index).addEventListener("click", () => openCase(row));
+      $("deleteCase-" + index).addEventListener("click", async () => {
+        if (!window.confirm("Delete this local analysis?")) return;
+        try {
+          if (row.retainedId != null) await request(`/case/${row.retainedId}`, {method:"DELETE"});
+          if (row.id) await request(`/verify-async/${encodeURIComponent(row.id)}`, {method:"DELETE"});
+          state.history = state.history.filter(entry => entry !== row);
+          if (state.result && ((row.id && state.result.id === row.id) ||
+              (row.retainedId != null && state.result.retainedId === row.retainedId))) state.result = null;
+          if (state.page === "history") renderHistory();
+        } catch (error) {
+          message.textContent = error.message;
+        }
       });
     });
   }
@@ -825,9 +644,9 @@
         "rgba(31,102,173,1)"
       }, rgba(26,67,110,1)); color: white; box-shadow: var(--shadow);">
         <h1 class="h1" style="font-size: 30px;">How can we help you today?</h1>
-        <div class="small" style="color: rgba(255,255,255,0.85); margin-top: 10px;">This is a frontend-only recreation of the Stitch demo (no backend integration).</div>
+        <div class="small" style="color: rgba(255,255,255,0.85); margin-top: 10px;">Local research image and report analysis.</div>
         <div style="max-width: 720px; margin: 18px auto 0 auto;">
-          <input class="input" placeholder="Search docs..." />
+          <span>Connect with your local API key to begin.</span>
         </div>
       </div>
 
@@ -836,8 +655,8 @@
           bodyHTML: `
             <div style="display:flex; flex-direction:column; gap: 10px;">
               <div style="font-weight: 1000;">Quick Start</div>
-              <div class="small">1) Open <b>Dashboard</b> and upload any image + paste any text.</div>
-              <div class="small">2) Click <b>Start Demo Analysis</b> to see the Analysis Workspace.</div>
+              <div class="small">1) Open <b>Dashboard</b> and upload a de-identified ultrasound frame and enter or upload a report.</div>
+              <div class="small">2) Click <b>Start Analysis</b> to see the Analysis Workspace.</div>
               <div class="small">3) Navigate to <b>Discrepancy Resolution</b> and then <b>Final Export</b>.</div>
             </div>
           `,
@@ -867,53 +686,30 @@
 
     $("newAnalysisBtn").addEventListener("click", () => {
       state.scanFile = null;
-      state.scanPreview = "";
       state.reportText = "";
       state.result = null;
-      state.resolution = {};
       setStatusPill(null);
       setPage("upload");
     });
 
     $("openSignIn").addEventListener("click", () => {
       openModal({
-        title: "Sign In (Demo)",
-        bodyHTML: `
-          <div class="form-row">
-            <div>
-              <div class="small" style="margin-bottom: 6px; font-weight: 900;">Institutional Email</div>
-              <input id="loginEmail" class="input" placeholder="physician@hospital.org" />
-            </div>
-            <div>
-              <div class="small" style="margin-bottom: 6px; font-weight: 900;">Role</div>
-              <select id="loginRole" class="input">
-                <option>Radiologist</option>
-                <option>Resident</option>
-                <option>Admin</option>
-              </select>
-            </div>
-          </div>
-          <div class="small" style="margin-top: 10px;">No authentication is performed. This only updates the demo header.</div>
-        `,
-        footerHTML: `${uiButton({ label: "Cancel", id: "loginCancel" })}${uiButton({
-          label: "Continue",
-          variant: "primary",
-          id: "loginOk",
-        })}`,
+        title: "Connect to Local API",
+        bodyHTML: '<label class="small" for="localKey">Local API key</label><input type="password" id="localKey" class="input" autocomplete="off"><p id="loginMessage" class="small" role="status"></p>',
+        footerHTML: uiButton({label:"Connect", id:"loginOk", variant:"primary"}),
       });
-
-      $("loginCancel").addEventListener("click", closeModal);
-      $("loginOk").addEventListener("click", () => {
-        const email = $("loginEmail").value.trim();
-        const role = $("loginRole").value;
-        state.role = role;
-        state.user = {
-          name: email ? email.split("@")[0] : "RAVEN Operator",
-          title: role,
-        };
-        $("userName").textContent = state.user.name;
-        $("userRole").textContent = state.user.title;
-        closeModal();
+      $("loginOk").addEventListener("click", async () => {
+        const status = $("loginMessage");
+        state.key = $("localKey").value.trim();
+        try {
+          await connect();
+          closeModal();
+          if (state.page === "history") renderHistory();
+        } catch (error) {
+          state.key = "";
+          state.runtime = null;
+          status.textContent = error instanceof TypeError ? "Local API unreachable." : error.message;
+        }
       });
     });
   }
@@ -923,6 +719,9 @@
     renderNav();
     setStatusPill(null);
     setPage("upload");
+    fetch("/health", {cache:"no-store"}).then(response => {
+      $("backendStatus").textContent = response.ok ? "Local API online - connect with key" : "Local API unavailable";
+    }).catch(() => { $("backendStatus").textContent = "Local API unavailable"; });
   }
 
   init();

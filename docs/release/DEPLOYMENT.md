@@ -1,5 +1,7 @@
 # RadVerify 2.0 research release
 
+See [2.0.1 startup commands](STARTUP_COMMANDS.md) for the primary same-origin frontend and separate CPU/CUDA profiles. The original dashboard is served at http://127.0.0.1:8000/.
+
 ## Windows installation
 
 Use 64-bit Python 3.12 and run PowerShell from the repository root. Model artifacts are local and the runtime verifies their SHA-256 values against config/model_registry.json. Restore artifacts from the original researcher-controlled experiment folders or an authorized backup using the exact registry paths. A missing or mismatched checkpoint disables its evidence. Download permissions and model redistribution rights must be checked with the relevant custodians.
@@ -14,7 +16,7 @@ powershell -ExecutionPolicy Bypass -File scripts/start_research.ps1 -Service Wor
 powershell -ExecutionPolicy Bypass -File scripts/test_research.ps1
 ```
 
-Open http://127.0.0.1:8501. The API runs at http://127.0.0.1:8000. Use a de-identified frame and plain-text report. The example in data/phase2/hc18.csv is distributed by the HC18 organizers. The benchmark generates a DICOM envelope from its PNG and source spacing, plus a clearly synthetic report. To reproduce the example and save a demo upload, add the optional --demo-frame flag.
+Open http://127.0.0.1:8000 for the original dashboard and API. The optional Streamlit workspace runs on port 8501. Use a de-identified frame and plain-text report. The example in data/phase2/hc18.csv is distributed by the HC18 organizers. The benchmark generates a DICOM envelope from its PNG and source spacing, plus a clearly synthetic report. To reproduce the example and save a demo upload, add the optional --demo-frame flag.
 
 ```powershell
 New-Item -ItemType Directory -Force data/release | Out-Null

@@ -57,10 +57,8 @@ def inject_css() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Lexend:wght@400;600;700;800&family=Manrope:wght@400;500;600;700&display=swap');
-
-        .stApp { background:#f3f5f8; color:#111827; font-family:'Manrope',sans-serif; }
-        h1,h2,h3,h4 { font-family:'Lexend',sans-serif; letter-spacing:-0.02em; }
+        .stApp { background:#f3f5f8; color:#111827; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+        h1,h2,h3,h4 { font-family:system-ui,-apple-system,"Segoe UI",sans-serif; letter-spacing:-0.02em; }
 
         #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] { display:none !important; }
         header[data-testid="stHeader"] { background:transparent !important; border:none !important; box-shadow:none !important; }

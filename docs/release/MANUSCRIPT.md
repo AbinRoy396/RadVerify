@@ -20,7 +20,7 @@ Fetal Planes DB supports standard-plane classification at scale [1]. EfficientNe
 
 The historical six-class task covers abdomen, femur, cerebellum, skull, ventricles and four-chamber heart. Historical testing used 2,307 images, with patient groups available for the Phase 4 bootstrap. The external test comprises 589 Romanian images with three mapped brain labels and no patient IDs available in the evaluated manifest. An independent six-class clinical cohort was unavailable. HC18 provides segmentation and source scale [9]. ACOUSLIC, UCL femur and FOCUS supported scoped ancillary experiments. Dataset inclusion, paths and provenance appear in the supplementary notes.
 
-The selected 256×256 model uses grayscale RGB, ImageNet normalization and three translated inference views. Temperature scaling transforms logits and leaves label order invariant. The Phase 4 hierarchy uses a shared encoder and a learned head. Score-based gates were evaluated on known images, near unsupported views and far proxies. HC uses binary masks, calibrated geometry and an ellipse fit. An agreement gate and interval policy were selected from development data. The FastAPI service and Streamlit client separate experimental evidence from verification-eligible evidence.
+The selected 256×256 model uses grayscale RGB, ImageNet normalization and three translated inference views. The frozen temperature rescales log-mean probabilities across TTA views before the final softmax, preserving label rank. The Phase 4 hierarchy uses a shared encoder and a learned head. Score-based gates were evaluated on known images, near unsupported views and far proxies. HC uses binary masks, calibrated geometry and an ellipse fit. An agreement gate and interval policy were selected from development data. The FastAPI service, original same-origin browser dashboard and optional Streamlit workspace separate experimental evidence from verification-eligible evidence.
 
 ## IV. Experimental setup and metrics
 
@@ -28,7 +28,7 @@ We report accuracy, macro F1, expected calibration error, OOD rejection by group
 
 ## V. Results
 
-The original, Phase 2 and Phase 3 historical accuracies were 45.77%, 89.16%, and 91.29%. The improvement is 45.52 percentage points between the displayed rounded endpoints and 45.51 points from full precision. Phase 3 macro F1 was 0.920 and ECE 0.0254. The external Phase 3 result was 86.76%. Phase 4 achieved 90.07% historical accuracy with a patient-bootstrap interval of 88.88–91.25% and 81.49% external accuracy. Near-OOD rejection was 17/42 versus 11/42 for the Phase 3 operating point. The Phase 4 approach rejected all 450 far proxies and accepted 94.10% of knowns. The near-OOD interval was 26.19–54.76%.
+The original, Phase 2 and Phase 3 historical accuracies were 45.77%, 89.16%, and 91.29%. The improvement is 45.52 percentage points between the displayed rounded endpoints and 45.51 points from full precision. Phase 3 macro F1 was 0.920 and ECE 0.0254. In a paired runtime comparison, CPU and CUDA each achieved 91.29% accuracy, with five predicted-label disagreements across 2,307 images. CUDA matched all frozen reference labels. The external Phase 3 result was 86.76%. Phase 4 achieved 90.07% historical accuracy with a patient-bootstrap interval of 88.88–91.25% and 81.49% external accuracy. Near-OOD rejection was 17/42 versus 11/42 for the Phase 3 operating point. The Phase 4 approach rejected all 450 far proxies and accepted 94.10% of knowns. The near-OOD interval was 26.19–54.76%.
 
 HC18 segmentation achieved Dice 0.948 and IoU 0.911 in the Phase 2 experiment. Phase 3 ungated historical HC MAE was 4.505 mm across 160 images. Its selected gate retained 143 images at approximately 2.91 mm MAE. Phase 4 retained 140/160 at 2.916 mm MAE under its distinct dual-model policy. Interval coverage was 85.00% after gating and 85.53% before gating among geometrically measurable cases. External femur MAE was 11.04 mm, with 9.23 mm on 95/106 after gating. BPD development MAE was 19.49 mm, AC test MAE 39.68 mm, and AC Dice 0.625. Cardiac Dice was 0.657 versus 0.624 on the matched resized grid. These separate endpoints do not transfer to clinical verification.
 
@@ -62,7 +62,7 @@ The integrated workflow supports reproducible research into fetal ultrasound cla
 
 [6] O. Oktay et al., “Attention U-Net: Learning Where to Look for the Pancreas,” 2018 preprint. https://arxiv.org/abs/1804.03999
 
-[7] R. R. Selvaraju et al., “Grad-CAM: Visual Explanations From Deep Networks via Gradient-Based Localization,” ICCV, 2017. https://openaccess.thecvf.com/content_ICCV_2017/html/Selvaraju_Grad-CAM_Visual_Explanations_ICCV_2017_paper.html
+[7] R. R. Selvaraju et al., “Grad-CAM: Visual Explanations From Deep Networks via Gradient-Based Localization,” ICCV, 2017. https://openaccess.thecvf.com/content_iccv_2017/html/Selvaraju_Grad-CAM_Visual_Explanations_ICCV_2017_paper.html
 
 [8] D. Hendrycks and K. Gimpel, “A Baseline for Detecting Misclassified and Out-of-Distribution Examples in Neural Networks,” ICLR, 2017. https://openreview.net/forum?id=Hkg4TI9xl
 

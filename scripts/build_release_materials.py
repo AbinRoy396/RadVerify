@@ -1,5 +1,6 @@
 """Build editable academic materials and vector figures from the research archive."""
 import html
+import os
 import json
 from pathlib import Path
 import shutil
@@ -17,7 +18,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import CondPageBreak, Image as PDFImage, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 DOCS = Path("docs/release")
-OUT = Path("output/radverify-release")
+OUT = Path(os.getenv("RADVERIFY_ACADEMIC_OUTPUT", "output/radverify-release"))
 FIGURES = OUT / "figures"
 
 
@@ -28,7 +29,7 @@ def read_json(path):
 def document(source):
     word = Document()
     styles = getSampleStyleSheet()
-    styles["Normal"].leading = 14
+    styles["Normal"].leading = 13 if source.stem == "TECHNICAL_REPORT" else 14
     styles["Heading2"].keepWithNext = True
     flow = []
     table_rows = []
@@ -77,7 +78,7 @@ def document(source):
             word.add_paragraph(text)
         para = Paragraph(html.escape(text), style)
         if line.startswith("#"):
-            flow.append(CondPageBreak(70))
+            flow.append(CondPageBreak(40 if text == "References" else 70))
             para.keepWithNext = True
         flow.extend([para, Spacer(1, 6 if not line.startswith("[") else 4)])
     flush_table()
@@ -87,7 +88,7 @@ def document(source):
     def footer(canvas, doc):
         canvas.setFont("Helvetica", 9)
         canvas.setFillColor(colors.HexColor("#285063"))
-        canvas.drawString(doc.leftMargin, 32, "RadVerify 2.0 | Research use")
+        canvas.drawString(doc.leftMargin, 32, "RadVerify 2.0.1 | Research use")
         canvas.drawRightString(doc.pagesize[0]-doc.rightMargin, 32, str(doc.page))
 
     pdf = SimpleDocTemplate(str(OUT / f"{stem}.pdf"), leftMargin=48, rightMargin=48,
@@ -150,7 +151,7 @@ def figures():
 
 def deck():
     slides = [
-        ("RadVerify 2.0", "Fetal ultrasound research and report evidence checks", None,
+        ("RadVerify 2.0.1", "Fetal ultrasound research and report evidence checks", None,
          "Introduce the research question. Distinguish anatomical benchmarks from clinical verification."),
         ("Problem and motivation", "A report number needs eligible and calibrated image evidence.", None,
          "A plausible ultrasound frame and report text are insufficient to verify a physical measurement."),
@@ -158,7 +159,7 @@ def deck():
          "Explain the four experimental endpoints and the separate software verification endpoint."),
         ("Original system", "EfficientNet-B0 historical accuracy 45.77%. Original training membership unknown.", None,
          "Describe the provenance gap and avoid implying the benchmark is a clean comparison."),
-        ("System architecture", "Streamlit → FastAPI → local pipeline → provenance, evidence and exports", "architecture.png",
+        ("System architecture", "RAVEN dashboard → FastAPI → local pipeline → provenance, evidence and exports", "architecture.png",
          "Explain input validation, the asynchronous job store and experimental evidence routed apart from strict verification."),
         ("Dataset scope", "2,307 historical images · 589 external images · 160 historical HC18 images", None,
          "Historical labels span six classes. The external images cover only three brain labels and lack patient identifiers."),
@@ -176,9 +177,9 @@ def deck():
          "Explain supported, conflicting and abstaining outcomes. The experimental branch cannot make verification decisions."),
         ("Explainable AI", "Grad-CAM visualizes features contributing to a chosen score.", "frozen_gradcam.png",
          "Discuss the distinction between model attribution and anatomical validation."),
-        ("Application workspace", "Public HC18 frame and synthetic report text.", "../workspace-result.png",
+        ("Application workspace", "Public HC18 frame and synthetic report text.", str(Path("output/radverify-release/frontend-2.0.1/analysis.png").resolve()),
          "Use the screenshot if available. Otherwise open the local workspace and follow the demonstration script."),
-        ("Testing and security", "47 passing tests. Loopback and transient results by default.", None,
+        ("Testing and security", "52 tests passed on each Windows profile. Loopback and transient results by default.", None,
          "Discuss test fixtures, restricted exports, case deletion and limitations of a single-user local deployment."),
         ("Computational performance", "One public frame repeated. Segmentation stays on CPU.", "latency.png",
          "Show cold and warm logs when asked. The sample does not establish throughput or population latency."),
@@ -192,7 +193,7 @@ def deck():
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.33), Inches(7.5)
     details = {
-        "RadVerify 2.0": ["[College] | [Department]", "[Team members] | [Guide]", "Research use only"],
+        "RadVerify 2.0.1": ["[College] | [Department]", "[Team members] | [Guide]", "Research use only"],
         "Problem and motivation": ["Plane classification identifies candidate anatomy.",
                                    "Physical measurements need validated image coordinates and spacing.",
                                    "Report agreement requires evidence for the specific finding."],

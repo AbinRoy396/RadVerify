@@ -73,3 +73,5 @@ models/**/*.pth
 models/**/*.onnx
 .venv_release/
 output/radverify-release/
+
+.venv_gpu_release/

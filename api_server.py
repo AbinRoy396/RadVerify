@@ -19,6 +19,9 @@ from importlib import metadata
 from pathlib import Path
 import re
 from typing import Any, Deque, Dict, List
+from urllib.parse import urlsplit
+
+from starlette.datastructures import Headers
 
 import numpy as np
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, Security, UploadFile
@@ -29,7 +32,7 @@ from PIL import Image
 
 from modules.database import CaseDatabase
 from modules.report_exports import pdf, payload
-from modules.model_registry import records
+from modules.model_registry import ROOT as MODEL_ROOT, records, verified_path
 from pipeline import RadVerifyPipeline
 
 try:
@@ -76,6 +79,9 @@ ALLOWED_CONTENT_TYPES = {
 }
 API_KEY_ENV = "RADVERIFY_API_KEY"
 API_KEY = os.getenv(API_KEY_ENV)
+INFERENCE_DEVICE = os.getenv("RADVERIFY_DEVICE", "auto").lower()
+if INFERENCE_DEVICE not in {"auto", "cpu", "cuda"}:
+    raise ValueError("RADVERIFY_DEVICE must be auto, cpu, or cuda")
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 SETTINGS_FILE = Path("data") / "settings.json"
 SETTINGS_CACHE: Dict[str, Any] = {}
@@ -246,7 +252,7 @@ async def get_api_key(request: Request, header_key: str = Security(api_key_heade
 
 
 pipeline = RadVerifyPipeline()
-db = CaseDatabase()
+db = CaseDatabase(str(Path(os.getenv("RADVERIFY_CASE_DB", "data/case_history.db")).resolve()))
 STARTUP_STATUS: Dict[str, Any] = {}
 METRICS = AppMetrics()
 JOBS = JobStore()
@@ -402,7 +408,7 @@ def _check_upload(scan: UploadFile, data: bytes, request_id: str):
         _error(
             415,
             "unsupported_media_type",
-            f"Unsupported content type: {content_type}",
+            "Unsupported image media type.",
             request_id=request_id,
         )
     magic_type = _detect_magic_mime(data)
@@ -473,7 +479,8 @@ def _run_pipeline(data, filename, report, enhance, research_mode, plane_reviewed
     # Hold the thread lock until native inference actually stops, including after an HTTP timeout.
     with INFERENCE_LOCK:
         return pipeline.process(image, report, enhance, research_mode=research_mode,
-                                plane_reviewed=plane_reviewed, consent_explanation=consent_explanation)
+                                plane_reviewed=plane_reviewed, consent_explanation=consent_explanation,
+                                research_device=INFERENCE_DEVICE)
 
 
 def _startup_check() -> None:
@@ -515,13 +522,78 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="RadVerify API",
     description="Professional API for Pregnancy Ultrasound Verification",
-    version="1.3.1",
+    version="2.0.1",
     lifespan=lifespan,
 )
 
+class RequestBodyPolicy:
+    """Reject unauthenticated uploads and limit transport bytes before form parsing."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        route = (scope.get("method"), scope.get("path"))
+        upload = route in {("POST", "/verify"), ("POST", "/verify-async")}
+        if scope["type"] != "http" or not (upload or route == ("PUT", "/settings")):
+            await self.app(scope, receive, send)
+            return
+
+        headers = Headers(scope=scope)
+        supplied = headers.get("x-api-key", "")
+        error = None
+        limit = MAX_UPLOAD_BYTES + 256 * 1024 if upload else 1024 * 1024
+        length = headers.get("content-length")
+        media_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if not API_KEY:
+            error = (503, "security_not_configured", "Local API key is not configured")
+        elif not hmac.compare_digest(supplied.encode(), API_KEY.encode()):
+            error = (403, "invalid_api_key", "Could not validate API Key")
+        elif upload and media_type != "multipart/form-data":
+            error = (415, "unsupported_media_type", "Use a multipart image and report upload")
+        elif length is not None:
+            if not re.fullmatch(r"[0-9]{1,18}", length):
+                error = (400, "invalid_content_length", "Invalid content length")
+            elif int(length) > limit:
+                error = (413, "payload_too_large", "Request body exceeds the upload limit")
+
+        if error:
+            status, code, message = error
+            await JSONResponse({"error": {"code": code, "message": message}}, status_code=status)(scope, receive, send)
+            return
+
+        size = 0
+
+        async def bounded_receive():
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > limit:
+                    _error(413, "payload_too_large", "Request body exceeds the upload limit")
+            return message
+
+        await self.app(scope, bounded_receive, send)
+
+
+app.add_middleware(RequestBodyPolicy)
+
+
+def loopback_origins():
+    configured = os.getenv("RADVERIFY_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
+    origins = []
+    for value in configured.split(","):
+        origin = value.strip()
+        parsed = urlsplit(origin)
+        if (parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                and not (parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment)):
+            origins.append(origin)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("RADVERIFY_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501").split(","),
+    allow_origins=loopback_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -531,7 +603,7 @@ app.add_middleware(
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
     start = time.perf_counter()
-    request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    request_id = str(uuid.uuid4())
     request.state.request_id = request_id
     response = None
     success = False
@@ -558,7 +630,7 @@ async def request_context_middleware(request: Request, call_next):
             "event": "http_request",
             "request_id": request_id,
             "method": request.method,
-            "path": request.url.path,
+            "path": getattr(request.scope.get("route"), "path", None) or "<unmatched>",
             "status": getattr(response, "status_code", 500),
             "latency_ms": round(elapsed_ms, 2),
             "client": request.client.host if request.client else "unknown",
@@ -573,6 +645,26 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if isinstance(detail, dict):
         detail.setdefault("request_id", request_id)
     return JSONResponse(status_code=exc.status_code, content={"detail": detail})
+
+
+FRONTEND_ROOT = Path(__file__).resolve().parent / "frontend"
+
+
+@app.get("/", include_in_schema=False)
+def frontend_index():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(FRONTEND_ROOT / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/styles.css", include_in_schema=False)
+@app.get("/script.js", include_in_schema=False)
+@app.get("/fonts/manrope.ttf", include_in_schema=False)
+@app.get("/fonts/lexend.ttf", include_in_schema=False)
+def frontend_asset(request: Request):
+    from fastapi.responses import FileResponse
+
+    return FileResponse(FRONTEND_ROOT / request.url.path[1:])
 
 
 @app.get("/health")
@@ -788,6 +880,51 @@ async def get_verify_job(job_id: str, api_key: APIKey = Depends(get_api_key)) ->
 @app.get("/models")
 def list_models(api_key: APIKey = Depends(get_api_key)):
     return records()
+
+
+@app.get("/runtime")
+def runtime_status(api_key: APIKey = Depends(get_api_key)):
+    spec = records()["phase3"]
+    cuda_available = False
+    gpu_name = None
+    try:
+        import torch
+
+        cuda_available = torch.cuda.is_available()
+        if cuda_available:
+            gpu_name = torch.cuda.get_device_name(0)
+    except ImportError:
+        pass
+
+    selected_device = "cuda" if cuda_available and INFERENCE_DEVICE != "cpu" else "cpu"
+    checkpoint_ready = False
+    checkpoint_error = None
+    try:
+        verified_path(spec, MODEL_ROOT)
+        checkpoint_ready = True
+    except FileNotFoundError:
+        checkpoint_error = "Restore the authorized Phase 3 checkpoint."
+    except (OSError, ValueError):
+        checkpoint_error = "The Phase 3 checkpoint could not be verified."
+
+    return {
+        "application": "research_only",
+        "active_model": "phase3",
+        "architecture": spec["architecture"],
+        "checkpoint": spec["checkpoint"],
+        "sha256": spec["sha256"],
+        "checkpoint_ready": checkpoint_ready,
+        "checkpoint_error": checkpoint_error,
+        "input_resolution": spec["input_resolution"],
+        "classes": spec["classes"],
+        "preprocessing": spec["preprocessing"],
+        "ood_gate": "unavailable",
+        "ood_reason": "no_compatible_validated_gate_for_selected_classifier",
+        "requested_device": INFERENCE_DEVICE,
+        "inference_device": selected_device,
+        "cuda_available": cuda_available,
+        "gpu_name": gpu_name,
+    }
 
 
 @app.delete("/verify-async/{job_id}")

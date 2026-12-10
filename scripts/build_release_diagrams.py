@@ -1,4 +1,4 @@
-﻿"""Render diagrams of the implemented release from a compact edge list."""
+"""Render diagrams of the implemented release from a compact edge list."""
 from pathlib import Path
 
 import matplotlib
@@ -9,7 +9,7 @@ from scripts.build_release_materials import DOCS, FIGURES
 
 DIAGRAMS = {
     "architecture": ("System architecture", [
-        ("Research operator", "Streamlit browser workspace"), ("Streamlit browser workspace", "Authenticated loopback API"),
+        ("Research operator", "Original RAVEN dashboard"), ("Original RAVEN dashboard", "Authenticated loopback API"),
         ("Authenticated loopback API", "Analysis pipeline"), ("Analysis pipeline", "Strict comparison"),
         ("Analysis pipeline", "Optional research inference"), ("Analysis pipeline", "Local exports")]),
     "data-flow": ("Data flow", [
@@ -33,7 +33,7 @@ DIAGRAMS = {
         ("RadVerify pipeline", "Report parser"), ("RadVerify pipeline", "Image evidence and comparison"),
         ("RadVerify pipeline", "Research inference and registry")]),
     "deployment": ("Local Windows deployment", [
-        ("Local browser", "Streamlit port 8501"), ("Streamlit port 8501", "FastAPI port 8000"),
+        ("Original RAVEN browser dashboard", "FastAPI port 8000"), ("Optional Streamlit port 8501", "FastAPI port 8000"),
         ("FastAPI port 8000", "CPU runtime"), ("FastAPI port 8000", "Optional CUDA classifier"),
         ("FastAPI port 8000", "Local artifact storage")]),
     "training": ("Classifier training and evaluation", [

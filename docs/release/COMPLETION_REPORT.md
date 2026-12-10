@@ -1,5 +1,7 @@
 # RadVerify 2.0 completion report
 
+This historical 2.0 report is retained. See [2.0.1 final stabilization](FINAL_STABILIZATION_REPORT.md) for the original dashboard integration, final consistency comparison and 2.0.1 decisions.
+
 ## Phase status
 
 | Phase | Status | Evidence and remaining work |

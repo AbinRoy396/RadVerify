@@ -1,3 +1,17 @@
+@font-face {
+  font-family: Manrope;
+  src: url("./fonts/manrope.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Lexend;
+  src: url("./fonts/lexend.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root{
   --bg: #f6f7f8;
   --panel: #ffffff;
@@ -28,9 +42,7 @@ body{
 
 a{color:inherit}
 
-.material-symbols-outlined{
-  font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 24;
-}
+.material-symbols-outlined{font-family:system-ui,sans-serif; font-style:normal;}
 
 .app{min-height:100vh; display:flex;}
 
@@ -484,6 +496,7 @@ a{color:inherit}
   border-radius: 10px;
   box-shadow: 0 20px 60px rgba(0,0,0,0.40);
 }
+.viewer__img--empty{display:flex;align-items:center;justify-content:center;min-height:260px;background:#111827;color:#cbd5e1;padding:1rem;text-align:center;}
 
 .viewer__overlay{
   position:absolute;
@@ -612,6 +625,7 @@ a{color:inherit}
 @media (max-width: 980px){
   .sidebar{position:fixed; left:-300px; z-index:40; transition:left 180ms ease; box-shadow: var(--shadow)}
   .sidebar[data-open="true"]{left:0}
+  #sidebarBackdrop{z-index:35}
   .app{display:block}
   .main{min-height:100vh}
   .topbar{padding: 0 16px}

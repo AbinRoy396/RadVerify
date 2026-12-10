@@ -10,7 +10,7 @@ import pytest
 
 from modules.model_registry import verified_path
 from modules.report_exports import pdf, payload
-from modules.research_inference import head_circumference
+from modules.research_inference import classify, head_circumference
 
 
 def test_checkpoint_tamper_and_escape(tmp_path):
@@ -91,6 +91,58 @@ def test_retained_case_delete_limits_files(monkeypatch, tmp_path):
     assert not stored.exists() and database.get_case(managed_id) is None
 
 
+def test_invalid_image_validation_precedes_checkpoint_loading(monkeypatch):
+    import numpy as np
+
+    class Guard:
+        def __call__(self, *args, **kwargs):
+            raise AssertionError("checkpoint loader must not run")
+
+    monkeypatch.setattr("modules.research_inference.MODELS.get", Guard())
+    uniform = np.full((128, 128, 3), 127, dtype=np.float32)
+    assert classify(uniform)["reason"] == "uniform_or_invalid_image"
+    horizontal_pattern = np.tile(np.arange(128, dtype=np.float32), (128, 1))
+    with pytest.raises(AssertionError, match="checkpoint loader must not run"):
+        classify(horizontal_pattern)
+
+
+def test_valid_image_missing_checkpoint(monkeypatch):
+    import numpy as np
+
+    try:
+        import torch  # noqa: F401
+    except ModuleNotFoundError:
+        pytest.skip("PyTorch unavailable in this test interpreter")
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("missing checkpoint")
+
+    monkeypatch.setattr("modules.research_inference.MODELS.get", missing)
+    patterned = np.indices((128, 128), dtype=np.float32).sum(axis=0)[..., None]
+    patterned = np.repeat(patterned, 3, axis=2)
+    from modules.research_inference import classify
+    with pytest.raises(FileNotFoundError, match="missing checkpoint"):
+        classify(patterned)
+
+
+def test_runtime_reports_verified_classifier_and_unavailable_ood(monkeypatch):
+    import api_server
+
+    monkeypatch.setattr(api_server, "API_KEY", "runtime-test")
+    monkeypatch.setattr(api_server, "INFERENCE_DEVICE", "cpu")
+    with TestClient(api_server.app) as client:
+        assert client.get("/runtime").status_code == 403
+        response = client.get("/runtime", headers={"X-API-Key": "runtime-test"})
+    assert response.status_code == 200
+    status = response.json()
+    assert status["active_model"] == "phase3"
+    assert status["checkpoint_ready"] is True
+    assert status["sha256"] == "d5759da6d77e664ac2722d741d0947783b6dcea385bb9137e5031e4f83186d0b"
+    assert status["input_resolution"] == 256
+    assert status["inference_device"] == "cpu"
+    assert status["ood_gate"] == "unavailable"
+
+
 def test_explanation_requires_both_controls_and_whitelists_payload(monkeypatch):
     from modules.report_synthesizer import ReportSynthesizer
 
@@ -140,3 +192,58 @@ def test_concurrent_non_ultrasound_report_perturbation(monkeypatch):
             assert job["result"]["research"]["classification"]["reason"] == "uniform_or_invalid_image"
             assert job["result"]["verification_results"]["measurement_comparisons"]["HC"]["finding_status"] == "unverifiable"
             assert client.delete(path, headers=headers).status_code == 200
+
+
+def test_primary_frontend_serves_same_origin_without_secret(monkeypatch):
+    import api_server
+
+    monkeypatch.setattr(api_server, "API_KEY", "private-runtime-fixture")
+    client = TestClient(api_server.app)
+    for path in ("/", "/styles.css", "/script.js"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert "private-runtime-fixture" not in response.text
+    assert 'src="./script.js"' in client.get("/").text
+    script = client.get("/script.js").text
+    assert 'request("/verify-async"' in script
+    assert "mockRunAnalysis" not in script
+    assert client.get("/runtime").status_code == 403
+
+
+def test_restore_is_verified_and_non_overwriting(tmp_path):
+    import hashlib
+    from scripts.restore_model import restore
+
+    source = tmp_path / "source.pt"
+    source.write_bytes(b"known checkpoint content")
+    spec = {"checkpoint": "nested/weights.pt", "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+    target = restore(tmp_path, spec, source)
+    assert target.read_bytes() == source.read_bytes()
+    target.write_bytes(b"existing different input")
+    with pytest.raises(ValueError, match="SHA-256"):
+        restore(tmp_path, spec, source)
+    assert target.read_bytes() == b"existing different input"
+    source.write_bytes(b"version https://git-lfs.github.com/spec/v1\n")
+    with pytest.raises(ValueError, match="Git LFS"):
+        restore(tmp_path, spec, source)
+
+
+def test_upload_auth_and_size_checked_before_form_parsing(monkeypatch):
+    import api_server
+
+    monkeypatch.setattr(api_server, "API_KEY", "local-test-key")
+    monkeypatch.setattr(api_server, "MAX_UPLOAD_BYTES", 1)
+    client = TestClient(api_server.app)
+    invalid_form = {"Content-Type": "multipart/form-data"}
+    assert client.post("/verify-async", headers=invalid_form).status_code == 403
+    headers = {**invalid_form, "X-API-Key": "local-test-key", "Content-Length": "400000"}
+    assert client.post("/verify-async", headers=headers).status_code == 413
+    headers = {"X-API-Key": "local-test-key", "Content-Type": "application/json"}
+    assert client.post("/verify-async", headers=headers, content=b"{}").status_code == 415
+
+
+def test_cross_origin_override_cannot_enable_remote_origins(monkeypatch):
+    from api_server import loopback_origins
+
+    monkeypatch.setenv("RADVERIFY_CORS_ORIGINS", "*,https://example.org,http://127.0.0.1:8501")
+    assert loopback_origins() == ["http://127.0.0.1:8501"]

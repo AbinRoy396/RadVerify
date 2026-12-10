@@ -1,4 +1,4 @@
-# RadVerify 2.0
+# RadVerify 2.0.1
 ## Technical project report
 
 [College] · [Department] · [Guide] · [Team members] · [Academic year]
@@ -25,7 +25,7 @@ The original EfficientNet-B0 checkpoint obtained 45.77% on the historical benchm
 
 ## Proposed system
 
-FastAPI exposes asynchronous image and report processing to a local Streamlit workspace. The experimental engine exposes model provenance, Grad-CAM and HC evidence. Strict comparisons depend on separate evidence requirements.
+FastAPI serves the original RAVEN AI dashboard and its authenticated analysis routes from the same loopback origin. Streamlit remains an optional research workspace. The experimental engine exposes model provenance, Grad-CAM and HC evidence. Strict comparisons depend on separate evidence requirements.
 
 ## Literature review
 
@@ -41,7 +41,7 @@ A Windows workstation with an RTX 4050 can run the selected classifier. The two 
 
 ## System architecture
 
-The browser communicates with Streamlit. Streamlit calls a loopback API using a shared key. The API validates inputs and dispatches native inference through a process-local lock. The pipeline decodes images, parses reports, routes optional experimental evidence and produces strict comparison results. See diagrams/ for editable views.
+The original dashboard sends authenticated requests directly to its same-origin FastAPI service. The optional Streamlit workspace can call the same API. The API validates inputs and dispatches native inference through a process-local lock. The pipeline decodes images, parses reports, routes optional experimental evidence and produces strict comparison results. See diagrams/ for editable views.
 
 ## Dataset description
 
@@ -85,7 +85,7 @@ Grad-CAM provides a relative spatial map of features used for a selected label. 
 
 ## Frontend and backend implementation
 
-The research workspace offers asynchronous requests, visual evidence, registered model metadata, historical analytics and local reports. The API also supports deletion and limited-disclosure export. Existing interfaces remain available.
+The research workspace offers asynchronous requests, visual evidence, registered model metadata, historical analytics and local reports. The API also supports deletion and limited-disclosure export. The primary dashboard is usable offline after setup and authorized checkpoint restoration.
 
 ## Testing methodology
 
@@ -93,7 +93,7 @@ Use pytest for parser, image evidence, calibration execution, API upload validat
 
 ## Experimental results
 
-The historical classifier progressed from 45.77% to 89.16% and 91.29% across the original, Phase 2 and Phase 3 checkpoints. Phase 3 external accuracy was 86.76% on 589 three-class images. Phase 4 historical and external accuracies were 90.07% and 81.49%. Full results and benchmark scope appear in the companion manuscript and research notes.
+The historical classifier progressed from 45.77% to 89.16% and 91.29% across the original, Phase 2 and Phase 3 checkpoints. Phase 3 external accuracy was 86.76% on 589 three-class images. In a paired runtime comparison, CPU and CUDA each achieved 91.29% accuracy, with five predicted-label disagreements across 2,307 images. CUDA matched all frozen reference labels. Phase 4 historical and external accuracies were 90.07% and 81.49%. Full results and benchmark scope appear in the companion manuscript and research notes.
 
 ## Comparative analysis
 

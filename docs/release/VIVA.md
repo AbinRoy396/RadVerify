@@ -1,4 +1,4 @@
-﻿# Viva preparation
+# Viva preparation
 
 | Question | Answer |
 |---|---|
@@ -12,7 +12,7 @@
 | Accuracy versus macro F1? | Accuracy weights each image equally. Macro F1 weights each class equally after calculating its F1. |
 | What are precision and recall? | Precision conditions on positive predictions. Recall conditions on reference positives. A confusion matrix records cross-label counts. |
 | What is OOD detection? | A decision to flag inputs outside the defined known task. Near-OOD shares modality or anatomy with known examples. Far proxies differ considerably. |
-| Why temperature scaling? | A learned positive scalar transforms logits so score calibration can improve without changing their ranking. |
+| Why temperature scaling? | The positive temperature scales the logarithm of the mean per-view probabilities before the final softmax, preserving label rank. |
 | What is ECE? | Weighted average confidence-to-accuracy gap across bins. It is sample, cohort and bin dependent. |
 | U-Net versus Attention U-Net? | Both use multi-scale skip connections. Attention gates learn to modulate skip features. |
 | Dice versus IoU? | They are overlap metrics. For binary masks Dice is twice the intersection over summed areas, while IoU uses the union. |
@@ -21,7 +21,7 @@
 | What is Grad-CAM? | A weighted convolutional feature map derived from class-specific gradients. Its spatial attribution needs careful interpretation. |
 | How is report text handled? | A local parser extracts supported measurements, converts units and records evidence states. Text extraction alone adds no image evidence. |
 | What does Gemini receive? | If enabled and explicitly accepted, only a small structured finding summary. The optional explanation cannot change verification states. |
-| What is the API design? | An authenticated loopback FastAPI service queues jobs and exposes stage, result, export and deletion. Streamlit is the client. |
+| What is the API design? | An authenticated loopback FastAPI service queues jobs and exposes stage, result, export and deletion. The original RAVEN dashboard is the primary same-origin client. Streamlit is optional. |
 | What did CUDA improve? | The measured GPU path accelerates classification. CPU segmentation dominates end-to-end time. |
 | What about privacy? | Use authorized de-identified inputs. The local service is transient by default. Medical pixels may retain identifiers even after metadata removal. |
 | What do the automated tests establish? | Expected behavior under chosen software fixtures, including rejection, abstention and exports. They provide no estimate of clinical accuracy. |

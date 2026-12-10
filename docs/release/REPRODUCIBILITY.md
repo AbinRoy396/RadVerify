@@ -1,4 +1,4 @@
-﻿# Reproduction and experimental audit
+# Reproduction and experimental audit
 
 ## Evidence map
 
@@ -83,4 +83,4 @@ python -m scripts.build_release_diagrams
 python -m scripts.build_release_materials
 ```
 
-The figure build expects the local historical plots and data/release/final_cpu.json and final_cuda.json. Use scripts/smoke_research_browser.py to regenerate genuine application screenshots before rebuilding the defense deck.
+The figure build expects the local historical plots and data/release/final_cpu.json and final_cuda.json. Use scripts/smoke_original_frontend.py to regenerate genuine application screenshots before rebuilding the defense deck. See CPU_CUDA_CONSISTENCY_REPORT.md for the frozen evaluation procedure.
